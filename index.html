@@ -7366,30 +7366,106 @@ function computeBilanceStr(data){
   return 'Celkem: '+Math.round(total).toLocaleString('cs-CZ')+' '+(st.baseCurrency||'CZK');
 }
 
-function newTrip(){
+/* ── NEW TRIP WIZARD ─────────────────────────────────────────────────── */
+var _wiz={name:'',members:[],newName:'',newCount:2};
+function newTrip(){ _wiz={name:'',members:[],newName:'',newCount:2}; _wizStep1(); }
+
+function _wizStep1(){
+  var steps='<div style="display:flex;gap:6px;margin-bottom:18px">'
+    +'<div style="flex:1;height:3px;border-radius:3px;background:var(--c1)"></div>'
+    +'<div style="flex:1;height:3px;border-radius:3px;background:var(--border)"></div>'
+    +'<div style="flex:1;height:3px;border-radius:3px;background:var(--border)"></div>'
+    +'</div>';
   openModal('Nová akce',
-    '<div style="padding:4px 0">'
-    +'<label style="font-size:12px;color:var(--text3);font-weight:600;text-transform:uppercase;letter-spacing:.05em">Název akce</label>'
-    +'<input id="new-trip-input" type="text" style="width:100%;margin-top:8px;padding:10px 14px;border:1.5px solid var(--border);border-radius:10px;font-size:15px;background:var(--surface);color:var(--text);font-family:Figtree,sans-serif" placeholder="Např. Letní výlet 2025...">'
-    +'</div>',
-    [{label:'Vytvořit',primary:true,fn:function(){
-      var el=document.getElementById('new-trip-input');
-      var name=(el?el.value.trim():'')||'Bez názvu';
-      save();
-      var newId='trip_'+Date.now();
-      var fresh=defaultState();
-      fresh.tripName=name;
-      setActiveId(newId);
-      st=fresh;
-      var trips=allTrips();
-      trips.unshift({id:newId,name:name,savedAt:new Date().toISOString(),expCount:0,data:fresh});
-      saveTrips(trips);
-      closeModal();
-      setTab('setup');
-      showToast('Akce vytvořena');
+    steps
+    +'<div style="font-size:12px;color:var(--text3);font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-bottom:8px">Název akce</div>'
+    +'<input id="wiz-name" type="text" style="width:100%;padding:10px 14px;border:1.5px solid var(--border);border-radius:10px;font-size:15px;background:var(--surface);color:var(--text);font-family:Figtree,sans-serif;box-sizing:border-box" placeholder="Např. Letní výlet 2026...">',
+    [{label:'Další →',primary:true,fn:function(){
+      var el=document.getElementById('wiz-name');
+      _wiz.name=(el?el.value.trim():'')||'Bez názvu';
+      _wizStep2();
     }},{label:'Zrušit',fn:closeModal}]
   );
-  setTimeout(function(){ var el=document.getElementById('new-trip-input'); if(el) el.focus(); },100);
+  setTimeout(function(){ var el=document.getElementById('wiz-name'); if(el){el.focus();el.value=_wiz.name;} },80);
+}
+
+function _wizMemberRow(m,i){
+  return '<div style="display:flex;align-items:center;gap:8px;padding:7px 10px;background:var(--bg);border-radius:8px;margin-bottom:6px">'
+    +'<div style="width:28px;height:28px;border-radius:8px;background:var(--c1);color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex-shrink:0">'+m.name.charAt(0).toUpperCase()+'</div>'
+    +'<div style="flex:1;font-size:14px;font-weight:600">'+m.name+'</div>'
+    +'<div style="font-size:12px;color:var(--text3)">'+m.count+' os.</div>'
+    +'<button onclick="_wizRemoveMember('+i+')" style="background:none;border:none;cursor:pointer;color:var(--text3);font-size:16px;padding:0 2px;line-height:1">×</button>'
+    +'</div>';
+}
+function _wizRemoveMember(i){ _wiz.members.splice(i,1); _wizStep2(); }
+
+function _wizStep2(){
+  var steps='<div style="display:flex;gap:6px;margin-bottom:18px">'
+    +'<div style="flex:1;height:3px;border-radius:3px;background:var(--c1)"></div>'
+    +'<div style="flex:1;height:3px;border-radius:3px;background:var(--c1)"></div>'
+    +'<div style="flex:1;height:3px;border-radius:3px;background:var(--border)"></div>'
+    +'</div>';
+  var listHTML=_wiz.members.length
+    ? _wiz.members.map(function(m,i){return _wizMemberRow(m,i);}).join('')
+    : '<div style="font-size:13px;color:var(--text3);padding:8px 0 12px">Zatím žádné skupiny — přidej aspoň jednu.</div>';
+  var body=steps
+    +'<div style="font-size:12px;color:var(--text3);font-weight:600;text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px">Skupiny / účastníci</div>'
+    +'<div id="wiz-member-list">'+listHTML+'</div>'
+    +'<div style="display:flex;gap:8px;margin-top:4px;align-items:flex-end">'
+      +'<div style="flex:1">'
+        +'<input id="wiz-mname" type="text" placeholder="Jméno / skupina" style="width:100%;padding:8px 12px;border:1.5px solid var(--border);border-radius:8px;font-size:14px;background:var(--surface);color:var(--text);font-family:Figtree,sans-serif;box-sizing:border-box">'
+      +'</div>'
+      +'<div style="width:64px">'
+        +'<input id="wiz-mcount" type="number" value="'+_wiz.newCount+'" min="1" max="20" style="width:100%;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:14px;background:var(--surface);color:var(--text);text-align:center;box-sizing:border-box">'
+      +'</div>'
+      +'<button onclick="_wizAddMember()" class="btn btn-outline" style="padding:8px 12px;white-space:nowrap;flex-shrink:0">+ Přidat</button>'
+    +'</div>'
+    +'<div style="font-size:11px;color:var(--text3);margin-top:6px">Počet osob ve skupině. Při výdajích upřesníš kolik se jich účastní.</div>';
+  openModal('Nová akce — '+_wiz.name, body,
+    [{label:'← Zpět',fn:_wizStep1},
+     {label:'Vytvořit akci',primary:true,fn:_wizFinish}]
+  );
+  setTimeout(function(){ var el=document.getElementById('wiz-mname'); if(el) el.focus(); },80);
+  // Enter in name field triggers add
+  setTimeout(function(){
+    var mn=document.getElementById('wiz-mname');
+    if(mn) mn.addEventListener('keydown',function(e){ if(e.key==='Enter'){e.preventDefault();_wizAddMember();} });
+  },100);
+}
+
+function _wizAddMember(){
+  var nm=document.getElementById('wiz-mname');
+  var nc=document.getElementById('wiz-mcount');
+  var name=(nm?nm.value.trim():'');
+  var count=nc?Math.max(1,parseInt(nc.value)||1):1;
+  if(!name){showToast('Zadej jméno nebo název skupiny');return;}
+  _wiz.members.push({name:name,count:count});
+  _wiz.newCount=count; // remember last count
+  _wizStep2();
+}
+
+function _wizFinish(){
+  save();
+  var newId='trip_'+Date.now();
+  var fresh=defaultState();
+  fresh.tripName=_wiz.name;
+  // Add members as families
+  var used=new Set();
+  _wiz.members.forEach(function(m){
+    var id='A';
+    for(var i=0;i<26;i++){id=String.fromCharCode(65+i);if(!used.has(id))break;}
+    used.add(id);
+    fresh.families.push({id:id,name:m.name,members:m.count,account:''});
+  });
+  setActiveId(newId);
+  st=fresh;
+  var trips=allTrips();
+  trips.unshift({id:newId,name:_wiz.name,savedAt:new Date().toISOString(),expCount:0,data:fresh});
+  saveTrips(trips);
+  if(typeof fvkOnActiveTripChanged==='function') fvkOnActiveTripChanged();
+  closeModal();
+  setTab('dashboard');
+  showToast('Akce vytvořena ✓');
 }
 
 function loadTrip(id){
