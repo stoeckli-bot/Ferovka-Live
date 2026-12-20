@@ -3169,9 +3169,9 @@ body{font-variant-numeric:tabular-nums}
 .fv-tile.sel{box-shadow:0 0 0 3px var(--bg,#F4F5F9),0 0 0 5px var(--text)}
 .fv-hero-top{display:flex;align-items:center;gap:8px}
 .fv-hero-top .fv-hero-k{flex:1;min-width:0}
-.fv-hero-chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:-4px -20px 14px;padding:0 20px}
+.fv-hero-chips{display:flex;flex-wrap:wrap;gap:6px;margin:-4px 0 14px}
 .fv-hero-chips::-webkit-scrollbar{display:none}
-.fv-hchip{flex-shrink:0;min-height:36px;padding:0 13px;border:none;border-radius:999px;background:rgba(255,255,255,.18);color:#fff;font:inherit;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap}
+.fv-hchip{flex-shrink:0;min-height:34px;padding:0 12px;border:none;border-radius:999px;background:rgba(255,255,255,.18);color:#fff;font:inherit;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap}
 .fv-hchip.on{background:#fff;color:#2E43C2}
 .fv-hero-neg .fv-hchip.on{color:#B91C1C}.fv-hero-zero .fv-hchip.on{color:#065F46}.fv-hero-info .fv-hchip.on{color:#2B3256}
 .fv-hero-stats{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:10px;font-size:12px;color:rgba(255,255,255,.88)}
@@ -3308,6 +3308,35 @@ body.fv-welcome-on #mob-trip-btn,body.fv-welcome-on #mob-sync-pill{visibility:hi
 #fv-splash.hide{opacity:0;pointer-events:none}
 .fv-splash-in{display:flex;flex-direction:column;align-items:center;gap:16px;color:#161A2E;font:800 26px 'Figtree',system-ui,sans-serif;letter-spacing:-.01em}
 @media (prefers-reduced-motion:reduce){#fv-splash{transition:none}.fv-undo{transition:none}}
+.fv-vtools{display:flex;padding:10px 16px;border-bottom:1px solid var(--border)}
+.fv-vtools .fv-seg{width:100%}
+.fv-vtools .fv-seg button{flex:1;min-height:36px;font-size:13px}
+.fv-strip-card{margin-bottom:12px;padding:14px 12px 10px}
+.fv-strip-card .fv-row-b{padding:0 4px}
+.fv-strip{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;margin-top:8px}
+.fv-strip::-webkit-scrollbar{display:none}
+.fv-sbar{flex:1 0 38px;display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px 0 6px;border:none;border-radius:10px;background:transparent;color:var(--text);font:inherit;cursor:pointer}
+.fv-sbar:disabled{cursor:default}
+.fv-sbar .v{font-size:10px;font-weight:700;color:var(--text2);height:13px;white-space:nowrap}
+.fv-sbar .b{height:64px;width:100%;display:flex;align-items:flex-end;justify-content:center}
+.fv-sbar .b i{display:block;width:60%;max-width:26px;border-radius:5px 5px 2px 2px;background:var(--fv-brand)}
+.fv-sbar .d{font-size:12px;font-weight:800;margin-top:4px}
+.fv-sbar .w{font-size:10px;color:var(--text3)}
+.fv-sbar.on{background:var(--fv-brand-soft)}
+.fv-sbar.dim .b i{opacity:.3}
+.fv-rank-hdr{font-size:12px;font-weight:700;color:var(--text3);padding:8px 14px 4px;text-transform:uppercase;letter-spacing:.05em}
+.fv-rank{border-bottom:1px solid var(--border);padding-bottom:6px}
+.fv-rank:last-child{border-bottom:none}
+.fv-share{display:flex;align-items:center;gap:8px;padding:0 14px 4px;font-size:12px}
+.fv-share b{width:22px;color:var(--text2)}
+.fv-share .t{flex:1;height:6px;border-radius:99px;background:var(--fv-track)}
+.fv-share .t i{display:block;height:100%;border-radius:99px;background:var(--fv-brand)}
+.fv-share .p{width:44px;text-align:right;color:var(--text2);font-weight:700}
+.fv-hchip{display:inline-flex;align-items:center;gap:7px;padding-left:4px!important}
+.fv-hav{width:26px;height:26px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;color:#fff;box-shadow:0 0 0 2px #fff;flex-shrink:0}
+.fv-hav-pos{background:#4C63E6}.fv-hav-neg{background:#DC2626}.fv-hav-zero{background:#047857}
+.fv-hname{display:flex;flex-direction:column;align-items:flex-start;line-height:1.15}
+.fv-hamt{font-size:11px;font-weight:800;opacity:.92}
 </style>
 
 
@@ -4876,10 +4905,16 @@ var FV_ICO={
 
 // ---- Přehled ----
 var fvHeroChips='';
-function fvHeroChipRow(who,me){
+var fvChipVariant=1;
+function fvHeroChipRow(S,who,me){
   if(st.families.length<2||!st.expenses.length)return '';
+  var unit=(st.baseCurrency||'CZK')==='CZK'?0.5:0.005;
   return '<div class="fv-hero-chips" role="group" aria-label="Zobrazit skupinu">'+st.families.map(function(f){
-    return '<button class="fv-hchip'+(f.id===who?' on':'')+'" aria-pressed="'+(f.id===who)+'" onclick="fvSetView(\''+f.id+'\')">'+fvEsc(f.name)+(f.id===me?' · ty':'')+'</button>';
+    var v=S.bal[f.id]||0,stt=v>unit?'pos':v<-unit?'neg':'zero';
+    var lbl=stt==='pos'?'v plusu':stt==='neg'?'v minusu':'vyrovnáno';
+    var av='<span class="fv-hav fv-hav-'+stt+'" aria-hidden="true">'+fvEsc(ini(f.name))+'</span>';
+    var amt=fvChipVariant===2?'<span class="fv-hamt">'+(stt==='zero'?'0':fvSigned(v))+'</span>':'';
+    return '<button class="fv-hchip'+(f.id===who?' on':'')+'" aria-pressed="'+(f.id===who)+'" aria-label="'+fvEsc(f.name)+', '+lbl+'" onclick="fvSetView(\''+f.id+'\')">'+av+'<span class="fv-hname">'+fvEsc(f.name)+(f.id===me?' · ty':'')+amt+'</span></button>';
   }).join('')+'</div>';
 }
 function fvHero(kicker,amount,sub,btns,state,extra,stats){
@@ -4992,7 +5027,7 @@ function renderDash(){
       +'<button class="fv-btn fv-btn-p" style="max-width:320px" onclick="setTab(\'rodiny\')">Přidat skupiny</button></div>';
   }
   var view=(fvView&&fvFam(fvView))?fvView:me;
-  fvHeroChips=fvHeroChipRow(view,me);
+  fvHeroChips=fvHeroChipRow(S,view,me);
   var chips='';
   var idLink=(me&&st.families.length>=2)?'<button class="fv-link" style="align-self:flex-start;min-height:28px;padding:0 4px;margin-top:-6px;font-size:12px;color:var(--text2)" onclick="fvAskMe()">Nejsi '+fvEsc(fn(me))+'? Změnit</button>':'';
   var kpis='<div class="fv-grid2">'
@@ -5103,7 +5138,8 @@ function fvDoShare(){
 }
 
 // ---- Grafy ----
-var fvNoAcc=false;
+var fvNoAcc=false,fvCum=false;
+function fvSetCum(v){fvCum=!!v;render();}
 function fvSetNoAcc(v){fvNoAcc=!!v;render();}
 function renderGrafy(){
   var S=fvStats();
@@ -5125,6 +5161,7 @@ function renderGrafy(){
   }
   var hasAcc=Object.keys(S.accByDate).length>0,noAcc=fvNoAcc&&hasAcc;
   var vals=days.map(function(d){var tot=S.byDate[d]||0,acc=S.accByDate[d]||0;return {d:d,acc:noAcc?0:acc,oth:tot-acc};});
+  if(fvCum){var ca=0,co=0;vals=vals.map(function(v){ca+=v.acc;co+=v.oth;return {d:v.d,acc:ca,oth:co};});}
   var vmax=Math.max.apply(null,vals.map(function(v){return v.acc+v.oth;}).concat([0.01]));
   var bars='<div class="fv-days">'+vals.map(function(v){
     var tot=v.acc+v.oth;
@@ -5132,8 +5169,9 @@ function renderGrafy(){
       +(tot>0?'<div class="fv-day-b" style="height:'+Math.max(3,Math.round(tot/vmax*140))+'px">'+(v.oth>0?'<i class="o" style="flex:'+v.oth.toFixed(2)+'"></i>':'')+(v.acc>0?'<i class="a" style="flex:'+v.acc.toFixed(2)+'"></i>':'')+'</div>':'')
       +'</div><div class="fv-day-l">'+fvDate(v.d)+'</div></div>';
   }).join('')+'</div>';
-  var dayCard='<div class="fv-card"><div class="fv-row-b"><div class="fv-h">Útrata po dnech</div>'
-    +(hasAcc?'<div class="fv-seg"><button class="'+(noAcc?'':'on')+'" onclick="fvSetNoAcc(false)">Vše</button><button class="'+(noAcc?'on':'')+'" onclick="fvSetNoAcc(true)">Bez ubytování</button></div>':'')+'</div>'
+  var dayCard='<div class="fv-card"><div class="fv-row-b"><div class="fv-h">'+(fvCum?'Celkem v čase':'Útrata po dnech')+'</div>'
+    +'<div class="fv-seg"><button class="'+(fvCum?'':'on')+'" onclick="fvSetCum(false)">Po dnech</button><button class="'+(fvCum?'on':'')+'" onclick="fvSetCum(true)">Kumulativně</button></div></div>'
+    +(hasAcc?'<label class="fv-opt" style="min-height:40px;font-size:13px;border:none;margin-top:4px"><input type="checkbox"'+(noAcc?' checked':'')+' onchange="fvSetNoAcc(this.checked)">Bez ubytování</label>':'')
     +bars
     +'<div class="fv-leg2">'+(hasAcc&&!noAcc?'<span><span class="fv-dot" style="background:var(--fv-brand)"></span>Ubytování</span>':'')+'<span><span class="fv-dot" style="background:#F08C00"></span>'+(hasAcc?'Ostatní výdaje':'Výdaje')+'</span><span style="margin-left:auto">v '+baseSym()+'</span></div></div>';
   // zaplatili vs podíl
@@ -5376,6 +5414,38 @@ function renderWelcome(){
 }
 var _fvBEF=buildExpForm;
 buildExpForm=function(){var r=_fvBEF.apply(this,arguments);try{if(fForm&&!fForm.editId&&fForm.currency&&fForm.currency!=='CZK')setTimeout(function(){fvAutoRate();},0);}catch(e){}return r;};
+
+// ---- Výdaje: pás útraty po dnech + pořadí od největšího ----
+var fvDayF='';
+function fvVSet(k,v){if(k==='day'){fvDayF=v||'';}else{if(!st.filter)st.filter={q:'',payer:'',sortBy:'date'};st.filter[k]=v;save();}render();}
+function fvDayStrip(list){
+  var by={};list.forEach(function(e){if(e.date)by[e.date]=(by[e.date]||0)+toBase(e.amount,e.currency,e.rate);});
+  var ds=Object.keys(by).sort();if(ds.length<2)return '';
+  var days=[],d0=new Date(ds[0]+'T12:00:00'),span=Math.round((new Date(ds[ds.length-1]+'T12:00:00')-d0)/864e5)+1;
+  if(span<=31){for(var i=0;i<span;i++){var d=new Date(d0.getTime()+i*864e5);days.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'));}}
+  else days=ds;
+  var max=Math.max.apply(null,days.map(function(x){return by[x]||0;}).concat([0.01]));
+  return '<div class="fv-card fv-strip-card"><div class="fv-row-b"><div class="fv-h">Útrata po dnech</div>'
+    +(fvDayF?'<button class="fv-link" style="color:var(--fv-brand-ink);padding:0;min-height:32px" onclick="fvVSet(\'day\',\'\')">Zobrazit všechny dny ✕</button>':'<span class="fv-sub" style="margin:0">ťukni na den</span>')+'</div>'
+    +'<div class="fv-strip">'+days.map(function(x){
+      var v=by[x]||0,dt=new Date(x+'T12:00:00'),on=x===fvDayF;
+      return '<button class="fv-sbar'+(on?' on':'')+(fvDayF&&!on?' dim':'')+'"'+(v?'':' disabled')+' onclick="fvVSet(\'day\',\''+(on?'':x)+'\')" aria-label="'+fvDate(x)+(v?', '+fmtBase(v):', bez výdajů')+'">'
+        +'<span class="v">'+(v?fvShort(v):'')+'</span><span class="b"><i style="height:'+(v?Math.max(3,Math.round(v/max*64)):0)+'px"></i></span>'
+        +'<span class="d">'+dt.getDate()+'.</span><span class="w">'+['ne','po','út','st','čt','pá','so'][dt.getDay()]+'</span></button>';
+    }).join('')+'</div></div>';
+}
+function fvRankedHTML(list,catC){
+  var tot=st.expenses.reduce(function(s,e){return s+toBase(e.amount,e.currency,e.rate);},0)||1;
+  var max=toBase(list[0].amount,list[0].currency,list[0].rate)||1;
+  var h='<div class="fv-rank-hdr">Od největšího · kolik dělá z celé akce</div>';
+  list.forEach(function(e,i){
+    var idx=Object.keys(window._expMap).length;window._expMap[idx]=e.id;
+    var v=toBase(e.amount,e.currency,e.rate);
+    h+='<div class="fv-rank">'+buildExpRowHTML(e,idx,catC)
+      +'<div class="fv-share"><b>'+(i+1)+'.</b><span class="t"><i style="width:'+(v/max*100).toFixed(1)+'%"></i></span><span class="p">'+fvPct(v,tot)+'</span></div></div>';
+  });
+  return h;
+}
 // ===== /Férovka v17 =====
 
 
@@ -6106,6 +6176,7 @@ function renderVydaje(){
   if(f.sortBy==='amount'){filtered.sort(function(a,b){return toBase(b.amount,b.currency,b.rate)-toBase(a.amount,a.currency,a.rate);});}
   else if(f.sortBy==='payer'){filtered.sort(function(a,b){return fn(a.payer).localeCompare(fn(b.payer),'cs');});}
   else{filtered.sort(function(a,b){return b.date.localeCompare(a.date);});}
+  var _fvAllF=filtered.slice();if(fvDayF&&f.sortBy!=='amount')filtered=filtered.filter(function(e){return e.date===fvDayF;});
 
   var totalAll=st.expenses.reduce(function(s,e){return s+toBase(e.amount,e.currency,e.rate);},0);
   var avgExp=st.expenses.length>0?Math.round(totalAll/st.expenses.length):0;
@@ -6124,12 +6195,11 @@ function renderVydaje(){
         +'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--text3)" stroke-width="2.5" style="flex-shrink:0"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>'
         +'<input id="v-search" value="'+(f.q||'')+'" placeholder="Hledat výdaj, plátce, skupinu..." oninput="updateVFilter(\'q\',this.value)" style="flex:1;border:none;outline:none;font-size:14px;color:var(--text);background:none;font-family:var(--font)">'
         +'<select onchange="updateVFilter(\'payer\',this.value)" style="padding:5px 8px;border:1px solid var(--border);border-radius:8px;font-size:12px;font-weight:600;background:var(--surface);color:var(--text);font-family:var(--font)">'+payerOpts+'</select>'
-        +'<select onchange="updateVFilter(\'sortBy\',this.value)" style="padding:5px 8px;border:1px solid var(--border);border-radius:8px;font-size:12px;font-weight:600;background:var(--surface);color:var(--text);font-family:var(--font)">'
-          +'<option value="date"'+(f.sortBy==='date'?' selected':'')+'>Datum ↓</option>'
-          +'<option value="amount"'+(f.sortBy==='amount'?' selected':'')+'>Částka ↓</option>'
-          +'<option value="payer"'+(f.sortBy==='payer'?' selected':'')+'>Plátce</option>'
-        +'</select>'
       +'</div>'
+      +'<div class="fv-vtools"><div class="fv-seg" role="group" aria-label="Řazení">'
+        +'<button class="'+(f.sortBy!=='amount'?'on':'')+'" onclick="fvVSet(\'sortBy\',\'date\')">Po dnech</button>'
+        +'<button class="'+(f.sortBy==='amount'?'on':'')+'" onclick="fvVSet(\'sortBy\',\'amount\')">Od největšího</button>'
+      +'</div></div>'
       // Stats řádek
       +'<div style="display:flex;padding:8px 0">'
         +[
@@ -6150,7 +6220,8 @@ function renderVydaje(){
   var catC={'⛽':{bg:'#FEF9C3',c:'#92400E'},'🍽':{bg:'#FEE2E2',c:'#991B1B'},'🏠':{bg:'#DBEAFE',c:'#1E40AF'},'🚗':{bg:'#D1FAE5',c:'#065F46'},'🛒':{bg:'#EDE9FE',c:'#5B21B6'},'☕':{bg:'#FEF3C7',c:'#92400E'},'🎟':{bg:'#FCE7F3',c:'#9D174D'},'💳':{bg:'#EFF6FF',c:'#1D4ED8'},'🎿':{bg:'#ECFDF5',c:'#065F46'}};
   window._expMap={};var _expIdx=0;
   var expHTML='';
-  if(filtered.length===0){
+  if(f.sortBy==='amount'&&filtered.length){expHTML=fvRankedHTML(filtered,catC);}
+  else if(filtered.length===0){
     expHTML='<div style="padding:3rem;text-align:center;color:var(--text3);font-size:14px">Žádné výdaje</div>';
   } else {
     var seenD={},ordD=[];
@@ -6193,6 +6264,7 @@ function renderVydaje(){
     +'<div class="hactions"><button class="btn btn-outline btn-sm" onclick="exportExcel()">↑ Export</button><button class="btn btn-primary" onclick="openAddExpense()">+ Přidat výdaj</button></div>'
   +'</div>'
   +kpiHTML
+  +(f.sortBy!=='amount'?fvDayStrip(_fvAllF):'')
   +'<div class="card" id="exp-card-wrap" style="padding:8px 4px 16px 4px">'+expHTML+'</div>'
   +'<div style="height:80px"></div>';
 }
@@ -6223,6 +6295,7 @@ function updateFilteredList(){
   if(f.sortBy==='amount'){filtered.sort(function(a,b){return toBase(b.amount,b.currency,b.rate)-toBase(a.amount,a.currency,a.rate);});}
   else if(f.sortBy==='payer'){filtered.sort(function(a,b){return fn(a.payer).localeCompare(fn(b.payer),'cs');});}
   else{filtered.sort(function(a,b){return b.date.localeCompare(a.date);});}
+  var _fvAllF=filtered.slice();if(fvDayF&&f.sortBy!=='amount')filtered=filtered.filter(function(e){return e.date===fvDayF;});
 
   var totalFiltered=filtered.reduce(function(s,e){return s+toBase(e.amount,e.currency,e.rate);},0);
   var hasFilter=!!(f.q||f.payer);
@@ -6252,7 +6325,8 @@ function updateFilteredList(){
   var catC={'⛽':{bg:'#FEF9C3',c:'#92400E'},'🍽':{bg:'#FEE2E2',c:'#991B1B'},'🏠':{bg:'#DBEAFE',c:'#1E40AF'},'🚗':{bg:'#D1FAE5',c:'#065F46'},'🛒':{bg:'#EDE9FE',c:'#5B21B6'},'☕':{bg:'#FEF3C7',c:'#92400E'},'🎟':{bg:'#FCE7F3',c:'#9D174D'},'💳':{bg:'#EFF6FF',c:'#1D4ED8'},'🎿':{bg:'#ECFDF5',c:'#065F46'}};
   var expHTML='';
   window._expMap={};var _expIdx=0;
-  if(filtered.length===0){
+  if(f.sortBy==='amount'&&filtered.length){expHTML=fvRankedHTML(filtered,catC);}
+  else if(filtered.length===0){
     expHTML='<div style="padding:3rem;text-align:center;color:var(--text3);font-size:14px">Žádné výdaje odpovídají filtru</div>';
   } else {
     var seenD={},ordD=[];
@@ -8750,7 +8824,7 @@ function saveTripName(){
     document.getElementById('pwa-manifest').href=url;
     if('serviceWorker' in navigator){
     if('serviceWorker' in navigator){
-      var cacheVer='ferovka-'+('20261220v21');
+      var cacheVer='ferovka-'+('20261220v23');
       var sw='const CACHE="'+cacheVer+'";'
         +'self.addEventListener("install",function(e){self.skipWaiting();e.waitUntil(caches.open(CACHE));});'
         +'self.addEventListener("activate",function(e){e.waitUntil(caches.keys().then(function(keys){return Promise.all(keys.filter(function(k){return k!==CACHE;}).map(function(k){return caches.delete(k);}));}));self.clients.claim();});'
