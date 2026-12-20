@@ -3166,7 +3166,17 @@ body{font-variant-numeric:tabular-nums}
 .fv-tiles.many .fv-tile{flex:0 0 152px}
 .fv-tile{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:84px;padding:12px 14px;border:none;border-radius:16px;color:#fff;font:inherit;text-align:left;cursor:pointer;min-width:0;position:relative}
 .fv-tile-pos{background:#4C63E6}.fv-hero-pos{background:#4C63E6}.fv-tile-neg{background:var(--fv-red)}.fv-tile-zero{background:var(--fv-green)}
-.fv-tile.me{box-shadow:0 0 0 3px var(--bg,#F4F5F9),0 0 0 5px var(--text)}
+.fv-tile.sel{box-shadow:0 0 0 3px var(--bg,#F4F5F9),0 0 0 5px var(--text)}
+.fv-hero-top{display:flex;align-items:center;gap:8px}
+.fv-hero-top .fv-hero-k{flex:1;min-width:0}
+.fv-hero-chips{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:-4px -20px 14px;padding:0 20px}
+.fv-hero-chips::-webkit-scrollbar{display:none}
+.fv-hchip{flex-shrink:0;min-height:36px;padding:0 13px;border:none;border-radius:999px;background:rgba(255,255,255,.18);color:#fff;font:inherit;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap}
+.fv-hchip.on{background:#fff;color:#2E43C2}
+.fv-hero-neg .fv-hchip.on{color:#B91C1C}.fv-hero-zero .fv-hchip.on{color:#065F46}.fv-hero-info .fv-hchip.on{color:#2B3256}
+.fv-hero-stats{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:10px;font-size:12px;color:rgba(255,255,255,.88)}
+.fv-hero-stats b{color:#fff;font-size:14px;margin-left:4px}
+.fv-hero-back{min-height:32px;padding:0 12px;border:none;border-radius:999px;background:rgba(255,255,255,.22);color:#fff;font:inherit;font-size:13px;font-weight:800;cursor:pointer;flex-shrink:0}
 .fv-tile-n{display:flex;align-items:center;gap:6px;width:100%;font-size:13px;font-weight:700;min-width:0}
 .fv-tile-me{margin-left:auto;padding:2px 7px;border-radius:999px;background:rgba(255,255,255,.25);font-size:10px;font-weight:800;flex-shrink:0}
 .fv-tile-a{font-size:20px;font-weight:800;letter-spacing:-.01em;white-space:nowrap;margin-top:2px}
@@ -4762,7 +4772,10 @@ function getMe(){
   }catch(e){}
   return null;
 }
+var fvView=null;
+function fvSetView(id){fvView=(id&&id!==getMe())?id:null;render();}
 function setMe(id){
+  fvView=null;
   try{fvMeKeys().forEach(function(k){if(id)localStorage.setItem(k,id);else localStorage.removeItem(k);localStorage.removeItem(k+'_skip');});}catch(e){}
   closeModal();render();
 }
@@ -4862,21 +4875,33 @@ var FV_ICO={
 };
 
 // ---- Přehled ----
-function fvHero(kicker,amount,sub,btns,state){
-  return '<div class="fv-hero fv-hero-'+(state||'info')+'"><div class="fv-hero-k">'+kicker+'</div><div class="fv-hero-a">'+amount+'</div>'
+var fvHeroChips='';
+function fvHeroChipRow(who,me){
+  if(st.families.length<2||!st.expenses.length)return '';
+  return '<div class="fv-hero-chips" role="group" aria-label="Zobrazit skupinu">'+st.families.map(function(f){
+    return '<button class="fv-hchip'+(f.id===who?' on':'')+'" aria-pressed="'+(f.id===who)+'" onclick="fvSetView(\''+f.id+'\')">'+fvEsc(f.name)+(f.id===me?' · ty':'')+'</button>';
+  }).join('')+'</div>';
+}
+function fvHero(kicker,amount,sub,btns,state,extra,stats){
+  return '<div class="fv-hero fv-hero-'+(state||'info')+'">'+fvHeroChips+'<div class="fv-hero-top"><div class="fv-hero-k">'+kicker+'</div>'+(extra||'')+'</div><div class="fv-hero-a">'+amount+'</div>'
     +(sub?'<div class="fv-hero-s">'+sub+'</div>':'')
+    +(stats||'')
     +(btns&&btns.length?'<div class="fv-hero-b">'+btns.map(function(b){return '<button class="'+(b.p?'p':'s')+'" onclick="'+b.fn+'">'+b.label+'</button>';}).join('')+'</div>':'')
     +'</div>';
 }
-function fvPersonalCard(S,me){
+function fvPersonalCard(S,who,me){
   if(!st.expenses.length)return fvHero('Zatím žádné výdaje',fmtBase(0),'Přidej první výdaj a Férovka spočítá, kdo komu kolik pošle.',[{label:'Přidat výdaj',fn:'openAddExpense()',p:true}],'info');
-  if(!me){
+  if(!who){
     if(!S.pend.length)return fvHero('Vyúčtování','Vyrovnáno ✓','Nikdo nikomu nic nedluží.',[],'zero');
-    return fvHero('Zbývá vyrovnat',fmtBase(S.remAmt),pl(S.pend.length,'převod','převody','převodů')+' · ťukni nahoře na svou skupinu a uvidíš, co máš udělat',
+    return fvHero('Zbývá vyrovnat',fmtBase(S.remAmt),pl(S.pend.length,'převod','převody','převodů')+' · ťukni na svou skupinu a uvidíš, co máš udělat',
       [{label:'Vyúčtování',fn:"setTab('zuctovani')",p:true}],'info');
   }
-  var f=fvFam(me),single=(+f.members||1)===1,name=fvEsc(f.name);
-  var out=S.pend.filter(function(t){return t.from===me;}),inn=S.pend.filter(function(t){return t.to===me;});
+  var f=fvFam(who),single=(+f.members||1)===1,name=fvEsc(f.name),isMe=who===me;
+  var out=S.pend.filter(function(t){return t.from===who;}),inn=S.pend.filter(function(t){return t.to===who;});
+  var extra=!me?'<button class="fv-hero-back" onclick="setMe(\''+who+'\')">To jsem já</button>':'';
+  var mine=[];
+  var pd=S.paid[who]||0,sh=pd-(S.raw[who]||0);
+  var stats='<div class="fv-hero-stats"><span>Zaplaceno <b>'+fmtBase(pd)+'</b></span><span>Podíl <b>'+fmtBase(sh)+'</b></span></div>';
   if(out.length){
     var sumO=out.reduce(function(s,t){return s+t.amount;},0),subO,btnO;
     if(out.length===1){
@@ -4889,15 +4914,15 @@ function fvPersonalCard(S,me){
       subO=out.map(function(t){return fvEsc(fn(t.to))+' '+fmtBase(t.amount);}).join(' · ');
       btnO=[{label:'Zobrazit převody',fn:"setTab('zuctovani')",p:true}];
     }
-    return fvHero(name+' · '+(single?'pošli':'pošlete'),fmtBase(sumO),subO,btnO,'neg');
+    return fvHero(name+' · '+(isMe?(single?'pošli':'pošlete'):(single?'pošle':'pošlou')),fmtBase(sumO),subO,btnO.concat(mine),'neg',extra,stats);
   }
   if(inn.length){
     var sumI=inn.reduce(function(s,t){return s+t.amount;},0);
-    return fvHero(name+' · '+(single?'dostaneš zpět':'dostanete zpět'),fmtBase(sumI),
+    return fvHero(name+' · '+(isMe?(single?'dostaneš zpět':'dostanete zpět'):(single?'dostane zpět':'dostanou zpět')),fmtBase(sumI),
       inn.map(function(t){return fvEsc(fn(t.from))+' '+fmtBase(t.amount);}).join(' · '),
-      [{label:'Poslat vyúčtování ostatním',fn:'fvOpenShare()',p:true}],'pos');
+      [{label:'Poslat vyúčtování ostatním',fn:'fvOpenShare()',p:true}].concat(mine),'pos',extra,stats);
   }
-  return fvHero(name+' · vyrovnáno ✓',fmtBase(0),single?'Nic dalšího neplatíš ani nedostáváš.':'Nic dalšího neplatíte ani nedostáváte.',[],'zero');
+  return fvHero(name+' · vyrovnáno ✓',fmtBase(0),isMe?(single?'Nic dalšího neplatíš ani nedostáváš.':'Nic dalšího neplatíte ani nedostáváte.'):(single?'Nic dalšího neplatí ani nedostává.':'Nic dalšího neplatí ani nedostávají.'),mine,'zero',extra,stats);
 }
 function fvProgressCard(S,withShare,title){
   var nAll=S.nPaid+S.pend.length;
@@ -4942,15 +4967,16 @@ function fvCatCard(S){
     +'<div class="fv-stack">'+list.map(function(x){return '<i style="width:'+(x.v/S.total*100).toFixed(2)+'%;background:'+x.c.color+'"></i>';}).join('')+'</div>'
     +'<div class="fv-leg">'+list.map(function(x){return '<div><span class="fv-dot" style="background:'+x.c.color+'"></span><span class="fv-ellip">'+x.c.label+'</span><b>'+fvPct(x.v,S.total)+'</b></div>';}).join('')+'</div></div>';
 }
-function fvTiles(S,me){
+function fvTiles(S,me,view){
   var many=st.families.length>4;
-  return '<div class="fv-tiles-wrap"><div class="fv-row-b"><span class="fv-lbl">Skupiny · ťukni na svou</span>'+(me?'':'<span class="fv-lbl" style="text-transform:none;letter-spacing:0">kdo jsi?</span>')+'</div>'
+  return '<div class="fv-tiles-wrap"><div class="fv-row-b"><span class="fv-lbl">Skupiny · ťukni pro detail</span>'
+    +'<button class="fv-link" style="min-height:32px;padding:0;color:var(--fv-brand-ink);font-size:12px" onclick="fvAskMe()">'+(me?'Já jsem: '+fvEsc(fn(me))+' · změnit':'Kdo jsem?')+'</button></div>'
     +'<div class="fv-tiles'+(many?' many':'')+'" role="group" aria-label="Já jsem">'
     +st.families.map(function(f){
       var v=S.bal[f.id]||0,unit=(st.baseCurrency||'CZK')==='CZK'?0.5:0.005;
       var stt=v>unit?'pos':v<-unit?'neg':'zero',single=(+f.members||1)===1;
       var sub=stt==='pos'?(single?'dostane zpět':'dostanou zpět'):stt==='neg'?'doplatí':'vyrovnáno ✓';
-      return '<button class="fv-tile fv-tile-'+stt+(f.id===me?' me':'')+'" aria-pressed="'+(f.id===me)+'" onclick="setMe(\''+f.id+'\')">'
+      return '<button class="fv-tile fv-tile-'+stt+(f.id===view?' sel':'')+'" aria-pressed="'+(f.id===view)+'" onclick="fvSetView(\''+f.id+'\')">'
         +'<span class="fv-tile-n"><span class="fv-ellip">'+fvEsc(f.name)+'</span>'+(f.id===me?'<span class="fv-tile-me">TY</span>':'')+'</span>'
         +'<span class="fv-tile-a">'+(stt==='zero'?fmtBase(0):fvSigned(v)+' '+baseSym())+'</span>'
         +'<span class="fv-tile-s">'+sub+'</span></button>';
@@ -4965,13 +4991,17 @@ function renderDash(){
       +'<div class="fv-sub" style="font-size:14px;margin:6px 0 4px">Rodiny nebo jednotlivci, mezi které se budou výdaje dělit.</div>'
       +'<button class="fv-btn fv-btn-p" style="max-width:320px" onclick="setTab(\'rodiny\')">Přidat skupiny</button></div>';
   }
-  var chips=st.families.length>=2&&st.expenses.length?fvTiles(S,me):'';
+  var view=(fvView&&fvFam(fvView))?fvView:me;
+  fvHeroChips=fvHeroChipRow(view,me);
+  var chips='';
+  var idLink=(me&&st.families.length>=2)?'<button class="fv-link" style="align-self:flex-start;min-height:28px;padding:0 4px;margin-top:-6px;font-size:12px;color:var(--text2)" onclick="fvAskMe()">Nejsi '+fvEsc(fn(me))+'? Změnit</button>':'';
   var kpis='<div class="fv-grid2">'
     +'<div class="fv-card fv-kpi"><div class="fv-kpi-l">Utraceno</div><div class="fv-kpi-v">'+fmtBase(S.total)+'</div><div class="fv-kpi-s">'+pl(st.expenses.length,'výdaj','výdaje','výdajů')+'</div></div>'
     +'<div class="fv-card fv-kpi"><div class="fv-kpi-l">Na osobu a den</div><div class="fv-kpi-v">'+(S.persons?fmtBase(S.perDay):'—')+'</div><div class="fv-kpi-s">'+pl(S.persons,'osoba','osoby','osob')+' · '+pl(S.days,'den','dny','dní')+'</div></div>'
     +'</div>';
-  return h+'<div class="fv-cols"><div class="fv-col">'+chips+fvPersonalCard(S,me)+kpis+fvProgressCard(S,false,'Vyrovnání')+'</div>'
-    +'<div class="fv-col">'+fvBalanceCard(S,me)+fvCatCard(S)+fvLogCard()+'</div></div>';
+  var card=fvPersonalCard(S,view,me);fvHeroChips='';
+  return h+'<div class="fv-cols"><div class="fv-col">'+chips+card+idLink+kpis+fvProgressCard(S,false,'Vyrovnání')+'</div>'
+    +'<div class="fv-col">'+fvBalanceCard(S,view)+fvCatCard(S)+fvLogCard()+'</div></div>';
 }
 
 // ---- Vyúčtování ----
@@ -8720,7 +8750,7 @@ function saveTripName(){
     document.getElementById('pwa-manifest').href=url;
     if('serviceWorker' in navigator){
     if('serviceWorker' in navigator){
-      var cacheVer='ferovka-'+('20261220v19');
+      var cacheVer='ferovka-'+('20261220v21');
       var sw='const CACHE="'+cacheVer+'";'
         +'self.addEventListener("install",function(e){self.skipWaiting();e.waitUntil(caches.open(CACHE));});'
         +'self.addEventListener("activate",function(e){e.waitUntil(caches.keys().then(function(keys){return Promise.all(keys.filter(function(k){return k!==CACHE;}).map(function(k){return caches.delete(k);}));}));self.clients.claim();});'
