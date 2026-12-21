@@ -79,7 +79,10 @@ function fvkMarkOwn(rev){ fvkLastRev=rev; fvkOwnRevs.push(rev); if(fvkOwnRevs.le
 function fvkIsOwn(rev){ return !!rev && fvkOwnRevs.indexOf(rev)>=0; }
 function fvkMerge(local, remote){
   if(!local) return remote; if(!remote) return local;
-  var out=Object.assign({}, local, remote);                       // skaláry (název, kurzy…) – vyhrává remote
+  var out=Object.assign({}, local, remote);
+  if((local._closedTs||0)>(remote._closedTs||0)){ out.closed=local.closed; out._closedTs=local._closedTs; }
+  if((local._ratesTs||0)>(remote._ratesTs||0)){ out.rates=local.rates; out._ratesTs=local._ratesTs; }
+  if(local.filter) out.filter=local.filter;                       // skaláry (název, kurzy…) – vyhrává remote
   var dead={}; (local._deleted||[]).concat(remote._deleted||[]).forEach(function(id){ dead[id]=1; });
   var loc={}; (local.expenses||[]).forEach(function(e){ loc[e.id]=e; });
   var seen={}, exps=[];
@@ -91,12 +94,16 @@ function fvkMerge(local, remote){
   (remote.families||[]).concat(local.families||[]).forEach(function(f){ if(!fams[f.id] && !dead['fam:'+f.id]){ fams[f.id]=1; famList.push(f); } });
   out.families=famList;
   out.done=Object.assign({}, local.done||{}, remote.done||{});
+  Object.keys(out.done).forEach(function(k){ if(dead['done:'+k]) delete out.done[k]; });
   var pay={}; out.payments=[];
   (remote.payments||[]).concat(local.payments||[]).forEach(function(p){ var k=p.id||(p.from+'>'+p.to+'@'+p.amount+'@'+p.date); if(!pay[k]){ pay[k]=1; out.payments.push(p); } });
   out.payments=out.payments.filter(function(p){ return !dead[p.id]; });
+  var _in=function(arr,id){ return (arr||[]).some(function(x){return x.id===id;}); }, _one=function(p){ return _in(local.payments,p.id)!==_in(remote.payments,p.id); }, _sig={};
+  out.payments.slice().sort(function(a,b){return a.id<b.id?-1:a.id>b.id?1:0;}).forEach(function(p){ var s=p.from+'>'+p.to+'@'+p.amount+'@'+p.date; if(_sig[s]&&_one(p)&&_one(_sig[s])) dead[p.id]=1; else _sig[s]=p; });
+  out.payments=out.payments.filter(function(p){ return !dead[p.id]; }); out._deleted=Object.keys(dead);
   var lg={}; out.log=[];
   (remote.log||[]).concat(local.log||[]).forEach(function(l){ if(l&&l.id&&!lg[l.id]){ lg[l.id]=1; out.log.push(l); } });
-  out.log.sort(function(a,b){return (a.t||0)-(b.t||0);}); if(out.log.length>300) out.log=out.log.slice(-300);
+  out.log.sort(function(a,b){return (a.t||0)-(b.t||0)||(a.id<b.id?-1:a.id>b.id?1:0);}); if(out.log.length>300) out.log=out.log.slice(-300);
   out.nextId=Math.max(local.nextId||1, remote.nextId||1);
   return out;
 }
@@ -108,7 +115,9 @@ function fvkApplyRemote(data, code){
     || (st._deleted||[]).some(function(id){ return !rDead[id]; })
     || (st.families||[]).some(function(f){ return !(data.families||[]).some(function(r){return r.id===f.id;}) && !rDead['fam:'+f.id]; })
     || (st.payments||[]).some(function(p){ return !(data.payments||[]).some(function(r){return r.id===p.id;}) && !rDead[p.id]; })
-    || (st.log||[]).some(function(l){ return !(data.log||[]).some(function(r){return r.id===l.id;}); });
+    || (st.log||[]).some(function(l){ return !(data.log||[]).some(function(r){return r.id===l.id;}); })
+    || (st._closedTs||0)>(data._closedTs||0)
+    || (st._ratesTs||0)>(data._ratesTs||0);
   var merged=fvkMerge(st, data); merged.cloudCode=code;
   st=merged; fvkPersistLocalOnly();
   if(typeof render==='function') render();
@@ -3153,7 +3162,9 @@ body{font-variant-numeric:tabular-nums}
 .fv-hero-s{font-size:14px;color:#E3E8FF;line-height:1.4;overflow-wrap:anywhere}
 .fv-hero-b{display:flex;gap:8px;margin-top:14px}
 .fv-hero-b button{flex:1;min-height:46px;border-radius:13px;font:inherit;font-size:15px;font-weight:800;cursor:pointer;border:none;padding:0 12px}
-.fv-hero-b .p{flex:2;background:#fff;color:#2E43C2}
+.fv-hero-b .p{flex:1;background:#fff;color:#2E43C2}
+.fv-hero-b button{white-space:nowrap}
+.fv-hero-b .p:not(:only-child){flex:0 0 auto;padding:0 20px}
 .fv-hero-neg{background:var(--fv-red)}.fv-hero-neg .fv-hero-b .p{color:#B91C1C}
 .fv-hero-zero{background:var(--fv-green)}.fv-hero-zero .fv-hero-b .p{color:#065F46}
 .fv-hero-info{background:#2B3256}.fv-hero-info .fv-hero-b .p{color:#2B3256}
@@ -3290,7 +3301,7 @@ body{font-variant-numeric:tabular-nums}
 .fv-sw>div[data-idx]{position:relative;z-index:1;background:var(--surface);touch-action:pan-y}
 .fv-sw-del{position:absolute;right:0;top:0;bottom:0;width:88px;border:none;background:#DC2626;color:#fff;font:inherit;font-size:14px;font-weight:800;cursor:pointer}
 @media (hover:none) and (max-width:680px){#main div[data-idx][onclick*="openEditExpense"]{touch-action:pan-y}#main div[data-idx] button[onclick*="delExpByEl"]{display:none!important}}
-.fv-undo{position:fixed;left:50%;bottom:calc(100px + env(safe-area-inset-bottom,0px));transform:translate(-50%,16px);background:#161A2E;color:#fff;border-radius:14px;padding:6px 6px 6px 16px;display:flex;align-items:center;gap:12px;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.25);opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:10000;max-width:calc(100% - 32px);font-family:'Figtree',system-ui,sans-serif}
+.fv-undo{position:fixed;left:50%;bottom:calc(164px + env(safe-area-inset-bottom,0px));transform:translate(-50%,16px);background:#161A2E;color:#fff;border-radius:14px;padding:6px 6px 6px 16px;display:flex;align-items:center;gap:12px;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.25);opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:10000;max-width:calc(100% - 32px);font-family:'Figtree',system-ui,sans-serif}
 .fv-undo span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fv-undo.on{opacity:1;pointer-events:auto;transform:translate(-50%,0)}
 .fv-undo button{min-height:40px;padding:0 14px;border:none;border-radius:10px;background:rgba(255,255,255,.14);color:#FFD166;font:inherit;font-weight:800;cursor:pointer;flex-shrink:0}
@@ -3335,15 +3346,102 @@ body.fv-welcome-on #mob-trip-btn,body.fv-welcome-on #mob-sync-pill{visibility:hi
 .fv-hchip{display:inline-flex;align-items:center;gap:7px;padding-left:4px!important}
 .fv-hav{width:26px;height:26px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;color:#fff;box-shadow:0 0 0 2px #fff;flex-shrink:0}
 .fv-hav-pos{background:#4C63E6}.fv-hav-neg{background:#DC2626}.fv-hav-zero{background:#047857}
+.fv-hchip.ic{padding:4px!important;min-height:36px;min-width:36px;justify-content:center;position:relative}
+.fv-hchip.ic .fv-hav{width:28px;height:28px;font-size:10px}
+.fv-hchip.ic.me::after{content:'ty';position:absolute;bottom:-7px;left:50%;transform:translateX(-50%);font-size:9px;font-weight:800;color:#fff;background:rgba(0,0,0,.35);border-radius:6px;padding:0 4px;line-height:13px}
 .fv-hname{display:flex;flex-direction:column;align-items:flex-start;line-height:1.15}
 .fv-hamt{font-size:11px;font-weight:800;opacity:.92}
+
+/* design review v24 */
+/* ── design review v23 → append to <style id="ferovka-v16"> ── */
+/* P1-2 Hero: AA contrast for secondary text + unselected chips (3.6–4.2 → ≥4.8) */
+.fv-hero-k,.fv-hero-s,.fv-hero-stats{color:#fff!important}
+.fv-hchip{background:rgba(0,0,0,.16)}
+/* P1-3 One brand blue for all primary controls (old #5B7FD4 = 3.9:1 with white) */
+.btn-primary,.split-tab.active,.part-toggle.on,.nav-item.active{background:var(--fv-brand)!important;border-color:var(--fv-brand)!important}
+/* P1-4 "Me" highlight is neutral, not plus-blue (was blue on a debt card) */
+.fv-tr.me{box-shadow:0 0 0 2px var(--text)}
+.fv-badge{background:var(--text);color:var(--surface)}
+/* P2-5 Tap targets ≥44 px (visual size unchanged where possible) */
+.fv-hchip,.mclose{position:relative}
+.fv-hchip::after{content:"";position:absolute;left:0;right:0;top:-5px;bottom:-5px}
+.mclose::after{content:"";position:absolute;inset:-7px}
+.fv-seg button,.fv-vtools .fv-seg button{min-height:40px}
+.fv-link[onclick^="fvAskMe"]{min-height:44px!important;margin:-14px 0 -10px!important}
+#f-rate{min-height:40px}
+/* P2-6 Výdaje: list starts ~140 px higher on phones */
+@media(max-width:680px){
+  .page-header:has(.hactions [onclick="exportExcel()"]){flex-direction:row!important;align-items:center!important;gap:8px}
+  .page-header .hactions:has([onclick="exportExcel()"]){width:auto!important;margin:0 0 0 auto!important}
+  .hactions [onclick="exportExcel()"]{width:auto!important;min-height:40px!important}
+  .fv-vtools+div[style^="display:flex;padding:8px 0"]{display:none!important}
+  div:has(>#v-search){flex-wrap:nowrap!important}
+  #v-search{flex:1 1 auto!important;min-width:0}
+  div:has(>#v-search)>select{flex:0 0 auto!important;max-width:44%}
+}
+/* P2-7 Rate row: source on its own line, no 2-line right-aligned squeeze */
+#f-rate-row{flex-wrap:wrap}
+#f-rate-src{flex:1 0 100%!important;text-align:left!important}
+/* P2-8 Undo bar never under the + button */
+
+/* P2-9 Many groups: one scrollable chip row instead of 3–4 rows */
+.fv-hero-chips:has(.ic){flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:-4px -20px 14px;padding:5px 20px 10px}
+/* P2-10 Identity avatars neutral – colour stays reserved for plus/minus/settled */
+.fv-av{background:var(--surface2)!important;color:var(--text2)!important}
+
+
+/* P2-11 Long names: TY/TOBĚ badge pinned top-right, names wrap by whole words */
+.fv-tr{position:relative}
+.fv-tr-top:has(.fv-badge){padding-right:52px}
+.fv-tr-top .fv-badge{position:absolute;top:21px;right:16px;margin:0}
+/* P2-12 Type floor 11 px + AA on tinted rows */
+#main div[data-idx] span[style*="font-size:10px"]{font-size:11px!important}
+#main div[data-idx] span[style*="font-size:10px;color:var(--text3)"],#exp-card-wrap span[style="font-weight:600;color:var(--text3)"],.fv-sec{color:var(--text2)!important}
+.fv-sbar .v,.fv-sbar .w{font-size:11px}
+/* P3-13 Data = neutral ink, brand blue only for selection; Ubytování no longer plus-blue */
+:root{--fv-ink:#7A85A8}[data-theme="dark"]{--fv-ink:#6E7CA6}
+.fv-sbar .b i,.fv-share .t i,.fv-hbar .t i{background:var(--fv-ink)}
+.fv-sbar.on .b i{background:var(--fv-brand)}
+.fv-day-b .a,.fv-leg2 .fv-dot[style*="--fv-brand"]{background:#7048E8!important}
+/* P3-15 Offline iPhone falls back to SF, not Helvetica */
+:root{--font:'Figtree',-apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+
+
+/* v25: měna */
+.fv-cseg{display:inline-flex;flex-shrink:0;gap:2px;padding:3px;border-radius:999px;background:rgba(255,255,255,.2)}
+.fv-cseg button{min-height:34px;min-width:44px;padding:0 12px;border:none;border-radius:999px;background:transparent;color:#fff;font:inherit;font-size:15px;font-weight:800;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.fv-cseg button[aria-pressed="true"]{background:#fff;color:#1B2340}
+.fv-cseg-l{background:var(--surface2);border:1px solid var(--border)}
+.fv-cseg-l button{color:var(--text2)}
+.fv-cseg-l button[aria-pressed="true"]{background:var(--fv-brand);color:#fff}
+.fv-hero-ar{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.fv-hero-ar .fv-hero-a{min-width:0}
+.fv-hero-fx{font-size:13px;font-weight:600;color:rgba(255,255,255,.88);line-height:1.35}
+.fv-ph-row{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%}
+.fv-tr-amt small{display:block;font-size:13px;font-weight:600;color:var(--text2);margin-top:1px}
+.fv-tr-bot.fx{flex-wrap:wrap}
+.fv-tr-bot.fx .fv-tr-amt{font-size:24px}
+@media(max-width:380px){.fv-tr-bot.fx .fv-tr-amt{flex-basis:100%}.fv-tr-bot.fx .fv-btn{flex:1}}
+.fv-fxnote{font-size:12px;color:var(--text2);margin:-2px 0 2px}
+.fv-pf{display:flex;flex-direction:column;gap:6px}
+.fv-pf-who{font-size:17px;font-weight:800;color:var(--text)}
+.fv-pf-l{font-size:12px;font-weight:700;color:var(--text2);text-transform:uppercase;letter-spacing:.05em;margin-top:10px}
+.fv-pf-in{display:flex;align-items:center;gap:10px}
+.fv-pf-in input{flex:1;min-width:0;font-size:20px!important;font-weight:700;padding:12px 14px!important}
+.fv-pf-in span{font-size:17px;font-weight:700;color:var(--text2);min-width:28px}
+.fv-pf-qs{display:flex;flex-wrap:wrap;gap:8px}
+.fv-pf-q{min-height:36px;padding:0 14px;border-radius:999px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);font:inherit;font-size:14px;font-weight:700;cursor:pointer}
+.fv-pf-res{margin-top:12px;padding:12px 14px;border-radius:12px;background:var(--surface2);font-size:15px;font-weight:700;color:var(--text);line-height:1.4}
+.fv-pf-res.ok{background:rgba(16,185,129,.12);color:#047857}
+[data-theme="dark"] .fv-pf-res.ok{color:#6EE7B7}
+.fv-pf-w{border-bottom:none!important;font-size:14px!important}
 </style>
 
 
 </head>
 <body>
 <div id="fv-splash" aria-hidden="true"><div class="fv-splash-in"><img id="fv-splash-img" alt="" width="120" height="120"><div>Férovka</div></div></div>
-<script>(function(){try{var im=document.getElementById('fv-splash-img'),ln=document.querySelector('link[rel="apple-touch-icon"]');if(im&&ln)im.src=ln.getAttribute('href');var sa=window.navigator.standalone||(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches);if(!sa){var s=document.getElementById('fv-splash');if(s)s.parentNode.removeChild(s);}}catch(e){}})();</script>
+<script>(function(){try{var im=document.getElementById('fv-splash-img'),ln=document.querySelector('link[rel="apple-touch-icon"]');if(im&&ln)im.src=ln.getAttribute('href');var sa=window.navigator.standalone||(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches);if(!sa){var s=document.getElementById('fv-splash');if(s)s.parentNode.removeChild(s);}else setTimeout(function(){var s=document.getElementById('fv-splash');if(s&&s.parentNode)s.parentNode.removeChild(s);},3000);}catch(e){}})();</script>
 <div id="err-box" style="display:none;position:fixed;top:60px;left:0;right:0;background:#dc2626;color:white;padding:10px;z-index:99999;font-size:11px;word-break:break-all;max-height:120px;overflow:auto"></div>
 <script>
 window.addEventListener('error', function(e){
@@ -3776,14 +3874,21 @@ function toBase(amt,cur,rate){
   return czk/(st.rates[base]||1);
 }
 // Kurz u výdaje: starší výdaje bez kurzu dostanou aktuální kurz akce (bilance se nezmění)
-function ensureExpRates(){
+function fvSanitize(){
+  try{
+    (st.families||[]).forEach(function(f){if(f&&typeof f.name==='string'&&/[<>"`]/.test(f.name))f.name=f.name.replace(/[<>"`]/g,'');});
+    (st.expenses||[]).forEach(function(e){if(e&&typeof e.desc==='string'&&/[<>]/.test(e.desc))e.desc=e.desc.replace(/[<>]/g,'');if(e&&typeof e.note==='string'&&/[<>]/.test(e.note))e.note=e.note.replace(/[<>]/g,'');});
+    if(typeof st.tripName==='string'&&/[<>]/.test(st.tripName))st.tripName=st.tripName.replace(/[<>]/g,'');
+  }catch(e){}
+}
+function ensureExpRates(){fvSanitize();
   if(!st||!st.expenses)return;
   st.expenses.forEach(function(e){
     if(e.currency&&e.currency!=='CZK'&&!(e.rate>0)){var r=st.rates&&st.rates[e.currency];if(r>0)e.rate=r;}
   });
 }
 // Po změně kurzu akce: zeptat se, zda přepočítat i dřívější výdaje
-function askRecalcOldRates(curs){
+function askRecalcOldRates(curs){if(st.closed)return;
   curs.forEach(function(cur){
     var r=st.rates[cur];
     var old=st.expenses.filter(function(e){return e.currency===cur&&e.rate>0&&Math.abs(e.rate-r)>1e-9;});
@@ -3992,6 +4097,7 @@ function destroyCharts(){
 
 // -- ROUTING ----------------------------------------------------------
 function setTab(tab){
+  try{if(tab!==currentTab)window.scrollTo(0,0);}catch(e){}
   // Show/hide FAB
   var fab=document.getElementById('fab');
   if(fab){fab.style.display='';fab.classList.toggle('fab-off',!(tab==='vydaje'||tab==='dashboard'));}
@@ -4004,7 +4110,7 @@ function setTab(tab){
 }
 
 function render(){
-  ensureExpRates();
+  ensureExpRates();if(fvMigrateDone())save();
   var _db=document.getElementById('mob-dark-btn');
   if(_db)_db.textContent=document.documentElement.getAttribute('data-theme')==='dark'?'☀️':'🌙';
   var tripNameEl=document.getElementById('sb-trip-name');
@@ -4102,7 +4208,7 @@ function renderSetup(){
   +card(
     lbl('KURZY M\u011aN')
     +'<div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">'
-      +'<button id="cnb-btn" class="btn btn-outline btn-sm">&#127760; Kurzy \u010cNB</button>'
+      +'<button id="cnb-btn" class="btn btn-outline btn-sm">&#127760; Aktuální kurzy</button>'
       +'<span style="font-size:12px;color:var(--text3)">Na\u010dte aktu\u00e1ln\u00ed kurzy z \u010cesk\u00e9 n\u00e1rodn\u00ed banky</span>'
     +'</div>'
     +'<div style="display:flex;flex-direction:column;gap:10px">'
@@ -4136,7 +4242,7 @@ function renderSetup(){
     lbl('NEBEZPEČNÁ ZÓNA')
     +'<button id="stp-reset" style="background:#fee2e2;color:#dc2626;border:1.5px solid #fecaca;width:100%;justify-content:center;display:flex;align-items:center;padding:10px;border-radius:8px;cursor:pointer;font-weight:600">&#10005; Smazat akci</button>'
   )
-  +'<div style="text-align:center;padding:16px 0 8px;font-size:11px;color:var(--text3)">Férovka · verze 2026-07-20</div>'
+  +'<div style="text-align:center;padding:16px 0 8px;font-size:11px;color:var(--text3)">Férovka · verze 2026-12-21</div>'
   +'</div>';
 }
 
@@ -4509,6 +4615,7 @@ function fetchCNBRates(){
 
   function applyRates(eurCzk, usdCzk){
     ensureExpRates();
+    st._ratesTs=Date.now();
     if(eurCzk>1) st.rates.EUR=Math.round(eurCzk*100)/100;
     if(usdCzk>1) st.rates.USD=Math.round(usdCzk*100)/100;
     askRecalcOldRates(['EUR','USD']);
@@ -4519,8 +4626,8 @@ function fetchCNBRates(){
 
   function onError(e){
     console.warn('Rates fetch failed:',e);
-    showToast('Nepodařilo se načíst kurzy ČNB');
-    if(btn){btn.textContent='🌐 Kurzy ČNB';btn.disabled=false;}
+    showToast('Nepodařilo se načíst aktuální kurzy');
+    if(btn){btn.textContent='🌐 Aktuální kurzy';btn.disabled=false;}
   }
 
   // Primary: open.er-api.com
@@ -4822,7 +4929,7 @@ function fvAskMe(){
         +'<span class="fv-radio"></span></button>';
     }).join('')+'</div>'
     +'<div style="font-size:12px;color:var(--text3);text-align:center;margin-top:12px;line-height:1.4">Pamatuje si to jen toto zařízení. Změníš kdykoli na Přehledu.</div>';
-  openModal('Kdo jsi?',html,[{label:'Jen se dívám',fn:fvSkipMe}]);
+  openModal('Kdo jsi?',html,[me?{label:'Nejsem v žádné skupině',fn:function(){setMe(null);fvSkipMe();}}:{label:'Jen se dívám',fn:fvSkipMe}]);
 }
 function fvMaybeAskMe(){
   if(currentTab!=='dashboard'||st.families.length<2)return;
@@ -4838,10 +4945,10 @@ function fvMaybeAskMe(){
 
 // Kategorie pro souhrny (podle ikony výdaje)
 var FV_CATS=[
-  {id:'acc',label:'Ubytování',color:'#4C63E6',icons:['🏨','🏠','🏕']},
+  {id:'acc',label:'Ubytování',color:'#7048E8',icons:['🏨','🏠','🏕']},
   {id:'food',label:'Jídlo a pití',color:'#F08C00',icons:['🍽','🛒','🌮','☕','🍺','🍷','🥃','🍦','🥐']},
-  {id:'fun',label:'Výlety a zábava',color:'#12A374',icons:['🎟','🎭','🎬','🎉','⚽','🎿','🏖','🗺️','🗺']},
-  {id:'trans',label:'Doprava',color:'#D6336C',icons:['⛽','🚗','🚌','🚕','✈️','✈','🚂','⛴','🅿️','🅿']},
+  {id:'fun',label:'Výlety a zábava',color:'#0C8599',icons:['🎟','🎭','🎬','🎉','⚽','🎿','🏖','🗺️','🗺']},
+  {id:'trans',label:'Doprava',color:'#AE3EC9',icons:['⛽','🚗','🚌','🚕','✈️','✈','🚂','⛴','🅿️','🅿']},
   {id:'other',label:'Ostatní',color:'#868E96',icons:[]}
 ];
 function fvCat(e){
@@ -4849,6 +4956,7 @@ function fvCat(e){
   for(var i=0;i<FV_CATS.length-1;i++){if(FV_CATS[i].icons.indexOf(ic)>=0)return FV_CATS[i].id;}
   return 'other';
 }
+function fvDM(d){var p=String(d||'').split('-');return p.length===3?(+p[2])+'. '+(+p[1])+'.':'';}
 function fvDate(d){
   var dt=new Date(d+'T12:00:00');if(isNaN(dt))return d||'';
   return ['ne','po','út','st','čt','pá','so'][dt.getDay()]+' '+dt.getDate()+'. '+(dt.getMonth()+1)+'.';
@@ -4882,7 +4990,7 @@ function fvStats(){
   });
   var persons=st.families.reduce(function(s,f){return s+(+f.members||0);},0);
   var dates=Object.keys(byDate).sort(),days=1;
-  if(dates.length){var d0=new Date(dates[0]+'T12:00:00'),d1=new Date(dates[dates.length-1]+'T12:00:00');days=Math.max(1,Math.round((d1-d0)/864e5)+1);}
+  if(dates.length){var d0=new Date(dates[0]+'T12:00:00'),d1=new Date(dates[dates.length-1]+'T12:00:00');days=Math.max(1,Math.round((d1-d0)/864e5)+1);if(days>31)days=dates.length;}
   var pend=[],legacyDone=[];
   tr.forEach(function(t){if(st.done&&st.done[t.from+'>'+t.to])legacyDone.push(t);else pend.push(t);});
   var pays=(st.payments||[]).slice().sort(function(a,b){return String(b.date||'').localeCompare(String(a.date||''));});
@@ -4892,9 +5000,16 @@ function fvStats(){
     nPaid:pays.length+legacyDone.length,paid:paid,total:total,byDate:byDate,accByDate:accByDate,byCat:byCat,
     persons:persons,days:days,dates:dates,perDay:persons?total/persons/days:0};
 }
+function fvMigrateDone(){
+  var ks=Object.keys(st.done||{});if(!ks.length)return false;
+  calcSettle(calcBal()).forEach(function(t){var k=t.from+'>'+t.to,id='pmig_'+t.from+'_'+t.to;
+    if(st.done[k]&&!(st.payments||[]).some(function(p){return p.id===id;}))(st.payments=st.payments||[]).push({id:id,from:t.from,to:t.to,amount:t.amount,date:''});});
+  ks.forEach(function(k){(st._deleted=st._deleted||[]).push('done:'+k);});st.done={};return true;
+}
 function fvMarkPaid(from,to,amount){
   toggleSettle(from+'>'+to,amount);
-  showToast('Zapsáno jako zaplacené ✓ Vrátit jde ve Vyúčtování.');
+  var p=(st.payments||[])[(st.payments||[]).length-1];
+  if(p)fvUndoBar('Zaplaceno: '+fn(from)+' → '+fn(to)+' '+fmtBase(amount),"undoPayment('"+p.id+"');document.getElementById('fv-undo').classList.remove('on');render();");
 }
 var FV_ICO={
   share:'<svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v13M7 8l5-5 5 5M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg>',
@@ -4914,15 +5029,24 @@ function fvHeroChipRow(S,who,me){
     var lbl=stt==='pos'?'v plusu':stt==='neg'?'v minusu':'vyrovnáno';
     var av='<span class="fv-hav fv-hav-'+stt+'" aria-hidden="true">'+fvEsc(ini(f.name))+'</span>';
     var amt=fvChipVariant===2?'<span class="fv-hamt">'+(stt==='zero'?'0':fvSigned(v))+'</span>':'';
-    return '<button class="fv-hchip'+(f.id===who?' on':'')+'" aria-pressed="'+(f.id===who)+'" aria-label="'+fvEsc(f.name)+', '+lbl+'" onclick="fvSetView(\''+f.id+'\')">'+av+'<span class="fv-hname">'+fvEsc(f.name)+(f.id===me?' · ty':'')+amt+'</span></button>';
+    var ic=st.families.length>5;
+    return '<button class="fv-hchip'+(ic?' ic':'')+(f.id===who?' on':'')+(f.id===me?' me':'')+'" aria-pressed="'+(f.id===who)+'" aria-label="'+fvEsc(f.name)+(f.id===me?' (ty)':'')+', '+lbl+'" title="'+fvEsc(f.name)+'" onclick="fvSetView(\''+f.id+'\')">'+av+(ic?'':'<span class="fv-hname">'+fvEsc(f.name)+(f.id===me?' · ty':'')+amt+'</span>')+'</button>';
   }).join('')+'</div>';
 }
+var fvHeroFx='';
 function fvHero(kicker,amount,sub,btns,state,extra,stats){
-  return '<div class="fv-hero fv-hero-'+(state||'info')+'">'+fvHeroChips+'<div class="fv-hero-top"><div class="fv-hero-k">'+kicker+'</div>'+(extra||'')+'</div><div class="fv-hero-a">'+amount+'</div>'
+  var fx=fvHeroFx;fvHeroFx='';
+  return '<div class="fv-hero fv-hero-'+(state||'info')+'">'+fvHeroChips+'<div class="fv-hero-top"><div class="fv-hero-k">'+kicker+'</div>'+(extra||'')+'</div>'
+    +(fx?'<div class="fv-hero-ar"><div class="fv-hero-a">'+amount+'</div>'+fx.seg+'</div>'+(fx.note?'<div class="fv-hero-fx">'+fx.note+'</div>':''):'<div class="fv-hero-a">'+amount+'</div>')
     +(sub?'<div class="fv-hero-s">'+sub+'</div>':'')
     +(stats||'')
     +(btns&&btns.length?'<div class="fv-hero-b">'+btns.map(function(b){return '<button class="'+(b.p?'p':'s')+'" onclick="'+b.fn+'">'+b.label+'</button>';}).join('')+'</div>':'')
     +'</div>';
+}
+function fvHeroFxSet(sum){
+  var seg=fvCurSeg(false);if(!seg){fvHeroFx='';return;}
+  var c=fvFxActive();
+  fvHeroFx={seg:seg,note:c?'= '+fmtBase(sum)+' · '+fvFxNote(c):(fvPayCur()?'načítám kurz…':'')};
 }
 function fvPersonalCard(S,who,me){
   if(!st.expenses.length)return fvHero('Zatím žádné výdaje',fmtBase(0),'Přidej první výdaj a Férovka spočítá, kdo komu kolik pošle.',[{label:'Přidat výdaj',fn:'openAddExpense()',p:true}],'info');
@@ -4936,25 +5060,32 @@ function fvPersonalCard(S,who,me){
   var extra=!me?'<button class="fv-hero-back" onclick="setMe(\''+who+'\')">To jsem já</button>':'';
   var mine=[];
   var pd=S.paid[who]||0,sh=pd-(S.raw[who]||0);
-  var stats='<div class="fv-hero-stats"><span>Zaplaceno <b>'+fmtBase(pd)+'</b></span><span>Podíl <b>'+fmtBase(sh)+'</b></span></div>';
+  var stats='<div class="fv-hero-stats"><span>Za akci zaplatili <b>'+fmtBase(pd)+'</b></span><span>Podíl <b>'+fmtBase(sh)+'</b></span></div>';
   if(out.length){
-    var sumO=out.reduce(function(s,t){return s+t.amount;},0),subO,btnO;
+    var sumO=out.reduce(function(s,t){return s+t.amount;},0),subO,btnO,fxO=fvFxActive();
+    fvHeroFxSet(sumO);
     if(out.length===1){
       var t=out[0],tf=fvFam(t.to);
       subO='→ '+fvEsc(fn(t.to))+(tf&&tf.account?' · účet '+fvEsc(tf.account):'');
       btnO=[];
-      if(fvQrOk(t.to))btnO.push({label:'Zaplatit přes QR',fn:"openQR('"+t.to+"','"+t.from+"',"+t.amount+")",p:true});
-      btnO.push({label:'Zaplaceno',fn:"fvMarkPaid('"+t.from+"','"+t.to+"',"+t.amount+")",p:!fvQrOk(t.to)});
+      if(fxO){
+        btnO.push({label:'Zaplaceno v '+fvCurSym(fxO),fn:fvPayBtn(t.from,t.to,t.amount),p:true});
+        if(fvQrOk(t.to))btnO.push({label:'QR v Kč',fn:"openQR('"+t.to+"','"+t.from+"',"+t.amount+")"});
+      }else{
+      if(fvQrOk(t.to))btnO.push({label:'QR platba',fn:"openQR('"+t.to+"','"+t.from+"',"+t.amount+")",p:true});
+      btnO.push({label:'Označit zaplacené',fn:"fvMarkPaid('"+t.from+"','"+t.to+"',"+t.amount+")",p:!fvQrOk(t.to)});
+      }
     }else{
-      subO=out.map(function(t){return fvEsc(fn(t.to))+' '+fmtBase(t.amount);}).join(' · ');
+      subO=out.map(function(t){return fvEsc(fn(t.to))+' '+fvAmt(t.amount);}).join(' · ');
       btnO=[{label:'Zobrazit převody',fn:"setTab('zuctovani')",p:true}];
     }
-    return fvHero(name+' · '+(isMe?(single?'pošli':'pošlete'):(single?'pošle':'pošlou')),fmtBase(sumO),subO,btnO.concat(mine),'neg',extra,stats);
+    return fvHero(name+' · '+(isMe?(single?'pošli':'pošlete'):(single?'pošle':'pošlou')),fvAmt(sumO),subO,btnO.concat(mine),'neg',extra,stats);
   }
   if(inn.length){
     var sumI=inn.reduce(function(s,t){return s+t.amount;},0);
-    return fvHero(name+' · '+(isMe?(single?'dostaneš zpět':'dostanete zpět'):(single?'dostane zpět':'dostanou zpět')),fmtBase(sumI),
-      inn.map(function(t){return fvEsc(fn(t.from))+' '+fmtBase(t.amount);}).join(' · '),
+    fvHeroFxSet(sumI);
+    return fvHero(name+' · '+(isMe?(single?'dostaneš zpět':'dostanete zpět'):(single?'dostane zpět':'dostanou zpět')),fvAmt(sumI),
+      inn.map(function(t){return fvEsc(fn(t.from))+' '+fvAmt(t.amount);}).join(' · '),
       [{label:'Poslat vyúčtování ostatním',fn:'fvOpenShare()',p:true}].concat(mine),'pos',extra,stats);
   }
   return fvHero(name+' · vyrovnáno ✓',fmtBase(0),isMe?(single?'Nic dalšího neplatíš ani nedostáváš.':'Nic dalšího neplatíte ani nedostáváte.'):(single?'Nic dalšího neplatí ani nedostává.':'Nic dalšího neplatí ani nedostávají.'),mine,'zero',extra,stats);
@@ -4994,6 +5125,7 @@ function fvBalanceCard(S,me){
 function fvCatList(S){
   return FV_CATS.map(function(c){return {c:c,v:S.byCat[c.id]||0};}).filter(function(x){return x.v>0.005;}).sort(function(a,b){return b.v-a.v;});
 }
+function fvState(id,S){var b=S.bal[id]||0,u=(st.baseCurrency||'CZK')==='CZK'?0.5:0.005;return b>u?'fv-pos':b<-u?'fv-neg':'';}
 function fvPct(v,total){var p=v/Math.max(total,0.01)*100;return p>0&&p<1?'<1 %':Math.round(p)+' %';}
 function fvCatCard(S){
   if(!st.expenses.length)return '';
@@ -5035,48 +5167,50 @@ function renderDash(){
     +'<div class="fv-card fv-kpi"><div class="fv-kpi-l">Na osobu a den</div><div class="fv-kpi-v">'+(S.persons?fmtBase(S.perDay):'—')+'</div><div class="fv-kpi-s">'+pl(S.persons,'osoba','osoby','osob')+' · '+pl(S.days,'den','dny','dní')+'</div></div>'
     +'</div>';
   var card=fvPersonalCard(S,view,me);fvHeroChips='';
-  return h+'<div class="fv-cols"><div class="fv-col">'+chips+card+idLink+kpis+fvProgressCard(S,false,'Vyrovnání')+'</div>'
-    +'<div class="fv-col">'+fvBalanceCard(S,view)+fvCatCard(S)+fvLogCard()+'</div></div>';
+  var prog=fvProgressCard(S,false,'Vyrovnání');
+  return h+'<div class="fv-cols"><div class="fv-col">'+chips+card+idLink+(prog?'<div role="button" tabindex="0" aria-label="Otevřít vyúčtování" style="cursor:pointer" onclick="setTab(\'zuctovani\')">'+prog+'</div>':'')+kpis+'</div>'
+    +'<div class="fv-col">'+fvCatCard(S)+fvLogCard()+'</div></div>';
 }
 
 // ---- Vyúčtování ----
 function fvTransferCard(t,me){
-  var cf=gc(t.from),tf=fvFam(t.to),mine=t.from===me||t.to===me;
+  var cf=gc(t.from),tf=fvFam(t.to),mine=t.from===me||t.to===me,fx=fvFxActive();
   return '<div class="fv-card fv-tr'+(mine?' me':'')+'">'
     +'<div class="fv-tr-top"><span class="fv-av" style="background:'+cf.bg+';color:'+cf.txt+'">'+fvEsc(ini(fn(t.from)))+'</span>'
       +'<span>'+fvEsc(fn(t.from))+'</span>'+FV_ICO.arrow+'<span>'+fvEsc(fn(t.to))+'</span>'
       +(t.from===me?'<span class="fv-badge">TY</span>':t.to===me?'<span class="fv-badge">TOBĚ</span>':'')+'</div>'
     +(tf&&tf.account?'<div class="fv-tr-acc">účet '+fvEsc(tf.account)+'</div>':'')
-    +'<div class="fv-tr-bot"><div class="fv-tr-amt">'+fmtBase(t.amount)+'</div>'
-      +(fvQrOk(t.to)?'<button class="fv-btn fv-btn-o" onclick="openQR(\''+t.to+'\',\''+t.from+'\','+t.amount+')">QR</button>':'')
-      +'<button class="fv-btn fv-btn-ok" onclick="fvMarkPaid(\''+t.from+'\',\''+t.to+'\','+t.amount+')">Zaplaceno</button></div>'
+    +'<div class="fv-tr-bot'+(fx?' fx':'')+'"><div class="fv-tr-amt">'+(fx?fvFxFmt(t.amount,fx)+'<small>'+fmtBase(t.amount)+'</small>':fmtBase(t.amount))+'</div>'
+      +(fvQrOk(t.to)?'<button class="fv-btn fv-btn-o" onclick="openQR(\''+t.to+'\',\''+t.from+'\','+t.amount+')">'+(fx?'QR v Kč':'QR')+'</button>':'')
+      +'<button class="fv-btn fv-btn-ok" onclick="'+fvPayBtn(t.from,t.to,t.amount)+'">'+'Zaplaceno</button></div>'
     +'</div>';
 }
-function fvPaidRow(from,to,amount,date,undo){
+function fvPaidRow(from,to,amount,date,undo,p){
   return '<div class="fv-card fv-paid"><span class="fv-chk">'+FV_ICO.check+'</span>'
     +'<div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:700">'+fvEsc(fn(from))+' → '+fvEsc(fn(to))+'</div>'
-    +'<div class="fv-sub">'+fmtBase(amount)+(date?' · zaplaceno '+fvDate(date):' · zaplaceno')+'</div></div>'
+    +'<div class="fv-sub">'+(p?fvPayTxt(p):fmtBase(amount))+(date?' · zaplaceno '+fvDM(date):' · zaplaceno')+'</div></div>'
     +'<button class="fv-link" onclick="'+undo+'">Vrátit</button></div>';
 }
 function renderZuctovani(){
   var S=fvStats(),me=getMe();
-  var h='<div class="page-header"><div><h2 class="page-title">Vyúčtování</h2><div class="page-sub">'
-    +(!st.expenses.length?'Zatím žádné výdaje':S.pend.length?'Zbývá '+pl(S.pend.length,'převod','převody','převodů'):'Vše vyrovnáno')+'</div></div></div>';
+  var seg=st.expenses.length&&(S.pend.length||S.nPaid)?fvCurSeg(true):'',fxV=fvFxActive();
+  var h='<div class="page-header"><div class="fv-ph-row"><div><h2 class="page-title">Vyúčtování</h2><div class="page-sub">'
+    +(!st.expenses.length?'Zatím žádné výdaje':S.pend.length?'Zbývá '+pl(S.pend.length,'převod','převody','převodů'):'Vše vyrovnáno')+'</div></div>'+seg+'</div></div>';
   if(!st.expenses.length)return h+'<div class="fv-card" style="text-align:center;padding:28px 16px"><div class="fv-h">Zatím není co vyrovnávat</div><div class="fv-sub" style="font-size:14px">Jakmile přidáš výdaje, objeví se tu, kdo komu kolik pošle.</div></div>';
   var left=fvProgressCard(S,true);
   if(S.pend.length){
     var pend=S.pend.slice().sort(function(a,b){var am=(a.from===me||a.to===me)?0:1,bm=(b.from===me||b.to===me)?0:1;return am-bm||b.amount-a.amount;});
-    left+='<div class="fv-sec">Zbývá zaplatit</div>'+pend.map(function(t){return fvTransferCard(t,me);}).join('');
+    left+='<div class="fv-sec">Zbývá zaplatit</div>'+(fxV?'<div class="fv-fxnote">Částky v '+fvCurSym(fxV)+' · '+fvFxNote(fxV)+' · účetně se dál počítá v Kč</div>':fvPayCur()?'<div class="fv-fxnote">načítám kurz…</div>':'')+pend.map(function(t){return fvTransferCard(t,me);}).join('');
   }
   if(S.nPaid){
     left+='<div class="fv-sec">Zaplaceno</div>'
-      +S.pays.map(function(p){return fvPaidRow(p.from,p.to,p.amount,p.date,"undoPayment('"+p.id+"')");}).join('')
+      +S.pays.map(function(p){return fvPaidRow(p.from,p.to,p.amount,p.date,"undoPayment('"+p.id+"')",p);}).join('')
       +S.legacyDone.map(function(t){return fvPaidRow(t.from,t.to,t.amount,'',"toggleSettle('"+t.from+'>'+t.to+"')");}).join('');
   }
   left+='<div class="fv-info">'+FV_ICO.info+'<span>Přibude-li další výdaj, aplikace dopočítá jen rozdíl. Zaplacené převody zůstanou zaplacené.</span></div>';
   var rows=st.families.map(function(f){
     var p=S.paid[f.id]||0,r=S.raw[f.id]||0,sh=p-r;
-    return '<tr><td>'+fvEsc(f.name)+'</td><td>'+fvNum(p)+'</td><td>'+fvNum(sh)+'</td><td class="'+(r>0.005?'fv-pos':r<-0.005?'fv-neg':'')+'" style="font-weight:800">'+fvSigned(r)+'</td></tr>';
+    return '<tr><td>'+fvEsc(f.name)+'</td><td>'+fvNum(p)+'</td><td>'+fvNum(sh)+'</td><td class="'+fvState(f.id,S)+'" style="font-weight:800">'+fvSigned(r)+(!fvState(f.id,S)&&Math.abs(r)>0.5?' ✓':'')+'</td></tr>';
   }).join('');
   var right='<div class="fv-card"><div class="fv-h">Kdo kolik zaplatil</div><div class="fv-sub">v '+baseSym()+' · podíl = kolik připadá na skupinu</div>'
     +'<table class="fv-tbl"><thead><tr><th>Skupina</th><th>Zaplatili</th><th>Podíl</th><th>Rozdíl</th></tr></thead><tbody>'+rows+'</tbody></table></div>';
@@ -5093,11 +5227,14 @@ function fvBuildShareText(){
   L.push('');
   if(S.pend.length){
     L.push('Kdo komu pošle:');
-    S.pend.forEach(function(t){L.push('• '+fn(t.from)+' → '+fn(t.to)+': '+fmtBase(t.amount));});
+    var fxS=fvFxActive();
+    S.pend.forEach(function(t){L.push('• '+fn(t.from)+' → '+fn(t.to)+': '+fmtBase(t.amount)+(fxS?' (≈ '+fvFxFmt(t.amount,fxS)+')':''));});
+    if(fxS)L.push('('+fvFxNote(fxS).replace(/^kurz/,'Kurz')+')');
   }else L.push('Vše je vyrovnáno ✓');
-  if(fvShareOpt.paid){
-    S.pays.forEach(function(p){L.push('✓ '+fn(p.from)+' → '+fn(p.to)+': '+fmtBase(p.amount)+' (zaplaceno)');});
-    S.legacyDone.forEach(function(t){L.push('✓ '+fn(t.from)+' → '+fn(t.to)+': '+fmtBase(t.amount)+' (zaplaceno)');});
+  if(fvShareOpt.paid&&(S.pays.length||S.legacyDone.length)){
+    L.push('');L.push('Už zaplaceno:');
+    S.pays.forEach(function(p){L.push('✓ '+fn(p.from)+' → '+fn(p.to)+': '+fvPayTxt(p));});
+    S.legacyDone.forEach(function(t){L.push('✓ '+fn(t.from)+' → '+fn(t.to)+': '+fmtBase(t.amount));});
   }
   if(fvShareOpt.acc){
     var seen={},acc=[];
@@ -5106,18 +5243,18 @@ function fvBuildShareText(){
   }
   if(fvShareOpt.link){
     var ex=[],url=(location.protocol==='https:'||location.protocol==='http:')?location.origin+location.pathname:'';
-    if(url)ex.push('Detail a QR kódy: '+url);
-    if(st.cloudCode)ex.push('Kód akce: '+st.cloudCode);
+    if(st.cloudCode){if(url)ex.push('Detail a QR kódy: '+url);ex.push('Kód akce: '+st.cloudCode+' (Férovka → Připojit se kódem)');}
     if(ex.length){L.push('');ex.forEach(function(x){L.push(x);});}
   }
   return L.join('\n');
 }
 function fvRefreshShare(){var el=document.getElementById('fv-msg');if(el)el.textContent=fvBuildShareText();}
 function fvOpenShare(){
+  var _S=fvStats();
   var opt=function(k,label){return '<label class="fv-opt"><input type="checkbox"'+(fvShareOpt[k]?' checked':'')+' onchange="fvShareOpt.'+k+'=this.checked;fvRefreshShare()">'+label+'</label>';};
   var html='<div class="fv-sec" style="margin:0 0 8px">Náhled zprávy</div>'
     +'<div class="fv-msgwrap"><div class="fv-msg" id="fv-msg"></div></div>'
-    +'<div style="margin-top:8px">'+opt('acc','Přidat čísla účtů')+opt('paid','Ukázat i zaplacené převody')+opt('link','Přiložit odkaz na akci')+'</div>'
+    +'<div style="margin-top:8px">'+(_S.pend.some(function(t){var f=fvFam(t.to);return f&&f.account;})?opt('acc','Přidat čísla účtů'):'')+(_S.nPaid?opt('paid','Ukázat i zaplacené převody'):'')+(st.cloudCode?opt('link','Přiložit odkaz a kód akce'):'')+'</div>'
     +'<div style="font-size:12px;color:var(--text3);text-align:center;margin-top:8px">Sdílet otevře nabídku telefonu: WhatsApp, Zprávy, Messenger, e-mail…</div>';
   openModal('Poslat vyúčtování',html,[{label:'Kopírovat text',fn:fvCopyShare},{label:'Sdílet…',fn:fvDoShare,primary:true}]);
   fvRefreshShare();
@@ -5178,7 +5315,7 @@ function renderGrafy(){
   var pmax=Math.max.apply(null,st.families.map(function(f){var p=S.paid[f.id]||0;return Math.max(p,p-(S.raw[f.id]||0));}).concat([0.01]));
   var pairs=st.families.map(function(f){
     var p=S.paid[f.id]||0,r=S.raw[f.id]||0,sh=p-r;
-    return '<div class="fv-pair"><div class="fv-pair-h"><span>'+fvEsc(f.name)+'</span><span class="'+(r>0.005?'fv-pos':r<-0.005?'fv-neg':'')+'">'+fvSigned(r)+' '+baseSym()+'</span></div>'
+    return '<div class="fv-pair"><div class="fv-pair-h"><span>'+fvEsc(f.name)+'</span><span class="'+fvState(f.id,S)+'">'+fvSigned(r)+' '+baseSym()+'</span></div>'
       +'<div class="fv-pair-r"><div><i style="width:'+(p/pmax*100).toFixed(1)+'%;background:var(--fv-paid)"></i></div><span>'+fvNum(p)+'</span></div>'
       +'<div class="fv-pair-r"><div><i style="width:'+(Math.max(sh,0)/pmax*100).toFixed(1)+'%;background:var(--fv-share)"></i></div><span>'+fvNum(sh)+'</span></div></div>';
   }).join('');
@@ -5257,7 +5394,14 @@ function fvAutoRate(force){
     fvRateSrc('kurz ECB k '+fvDateShort(o.date));
     updateAmtPreview();
   }).catch(function(){
-    if(fForm&&fForm._rateFor===key){fForm._rateFor=null;fvRateSrc('kurz akce – nepodařilo se načíst');}
+    if(fForm&&fForm._rateFor===key){
+      fForm._rateFor=null;
+      var best=null;
+      try{var c=JSON.parse(localStorage.getItem('ferovka_ratecache')||'{}');Object.keys(c).forEach(function(k){if(k.indexOf(cur+'_')===0&&c[k]&&c[k].rate>0&&(!best||String(c[k].date)>String(best.date)))best=c[k];});}catch(e){}
+      var inp=document.getElementById('f-rate');
+      if(best){fForm.rate=best.rate;if(inp)inp.value=String(best.rate).replace('.',',');fvRateSrc('bez připojení – poslední kurz ECB k '+fvDateShort(best.date));updateAmtPreview();}
+      else{fvRateSrc('⚠ kurz se nenačetl – zkontroluj ho');var el=document.getElementById('f-rate-src');if(el)el.style.color='#C81E1E';if(inp)inp.style.borderColor='#DC2626';}
+    }
   });
 }
 
@@ -5299,15 +5443,15 @@ function fvOpenLog(){
 
 // ---- Smazání s možností vrátit ----
 var fvLastDeleted=null,fvUndoTimer=null;
-function fvUndoBar(text){
+function fvUndoBar(text,action){
   var b=document.getElementById('fv-undo');
   if(!b){b=document.createElement('div');b.id='fv-undo';b.className='fv-undo';b.setAttribute('role','status');document.body.appendChild(b);}
-  b.innerHTML='<span>'+fvEsc(text)+'</span><button onclick="fvRestoreDeleted()">Vrátit</button>';
+  b.innerHTML='<span>'+fvEsc(text)+'</span><button onclick="'+(action||'fvRestoreDeleted()')+'">Vrátit</button>';
   b.classList.add('on');
   clearTimeout(fvUndoTimer);fvUndoTimer=setTimeout(function(){b.classList.remove('on');},6000);
 }
 function fvRestoreDeleted(){
-  var e=fvLastDeleted;if(!e)return;fvLastDeleted=null;
+  var e=fvLastDeleted;if(!e||e._fvTrip!==getActiveId()||fvClosedGuard())return;fvLastDeleted=null;delete e._fvTrip;
   if(st.cloudCode){e.id=Date.now()*100+Math.floor(Math.random()*100);}
   else{st._deleted=(st._deleted||[]).filter(function(x){return String(x)!==String(e.id);});}
   e._ts=Date.now();st.expenses.push(e);
@@ -5324,10 +5468,10 @@ function fvClosedGuard(){
 }
 function fvCloseTrip(){
   if(!confirm('Uzavřít akci „'+(st.tripName||'Bez názvu')+'“?\n\nVýdaje a skupiny už nepůjde měnit, platby ano. Akci můžeš kdykoli znovu otevřít.'))return;
-  st.closed={at:today(),by:fvWho()};fvLog('close','');save();render();
+  st.closed={at:today(),by:fvWho()};st._closedTs=Date.now();fvLog('close','');save();render();
   showToast('Akce uzavřena ✓');
 }
-function fvReopenTrip(){st.closed=null;fvLog('open','');save();render();showToast('Akce je znovu otevřená');}
+function fvReopenTrip(){st.closed=null;st._closedTs=Date.now();fvLog('open','');save();render();showToast('Akce je znovu otevřená');}
 function fvClosedBanner(){
   if(!st.closed)return '';
   return '<div class="fv-closed"><div style="flex:1;min-width:0"><b>Akce uzavřena '+fvDateShort(st.closed.at)+'</b>'
@@ -5417,7 +5561,7 @@ buildExpForm=function(){var r=_fvBEF.apply(this,arguments);try{if(fForm&&!fForm.
 
 // ---- Výdaje: pás útraty po dnech + pořadí od největšího ----
 var fvDayF='';
-function fvVSet(k,v){if(k==='day'){fvDayF=v||'';}else{if(!st.filter)st.filter={q:'',payer:'',sortBy:'date'};st.filter[k]=v;save();}render();}
+function fvVSet(k,v){if(k==='day'){fvDayF=v||'';}else{if(!st.filter)st.filter={q:'',payer:'',sortBy:'date'};st.filter[k]=v;fvkPersistLocalOnly();}render();}
 function fvDayStrip(list){
   var by={};list.forEach(function(e){if(e.date)by[e.date]=(by[e.date]||0)+toBase(e.amount,e.currency,e.rate);});
   var ds=Object.keys(by).sort();if(ds.length<2)return '';
@@ -5425,13 +5569,14 @@ function fvDayStrip(list){
   if(span<=31){for(var i=0;i<span;i++){var d=new Date(d0.getTime()+i*864e5);days.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'));}}
   else days=ds;
   var max=Math.max.apply(null,days.map(function(x){return by[x]||0;}).concat([0.01]));
+  var _multiM=days[0].slice(0,7)!==days[days.length-1].slice(0,7);
   return '<div class="fv-card fv-strip-card"><div class="fv-row-b"><div class="fv-h">Útrata po dnech</div>'
     +(fvDayF?'<button class="fv-link" style="color:var(--fv-brand-ink);padding:0;min-height:32px" onclick="fvVSet(\'day\',\'\')">Zobrazit všechny dny ✕</button>':'<span class="fv-sub" style="margin:0">ťukni na den</span>')+'</div>'
     +'<div class="fv-strip">'+days.map(function(x){
       var v=by[x]||0,dt=new Date(x+'T12:00:00'),on=x===fvDayF;
       return '<button class="fv-sbar'+(on?' on':'')+(fvDayF&&!on?' dim':'')+'"'+(v?'':' disabled')+' onclick="fvVSet(\'day\',\''+(on?'':x)+'\')" aria-label="'+fvDate(x)+(v?', '+fmtBase(v):', bez výdajů')+'">'
         +'<span class="v">'+(v?fvShort(v):'')+'</span><span class="b"><i style="height:'+(v?Math.max(3,Math.round(v/max*64)):0)+'px"></i></span>'
-        +'<span class="d">'+dt.getDate()+'.</span><span class="w">'+['ne','po','út','st','čt','pá','so'][dt.getDay()]+'</span></button>';
+        +'<span class="d">'+dt.getDate()+'.'+(_multiM?(dt.getMonth()+1)+'.':'')+'</span><span class="w">'+['ne','po','út','st','čt','pá','so'][dt.getDay()]+'</span></button>';
     }).join('')+'</div></div>';
 }
 function fvRankedHTML(list,catC){
@@ -5447,6 +5592,156 @@ function fvRankedHTML(list,catC){
   return h;
 }
 // ===== /Férovka v17 =====
+
+// ===== Férovka v25: dluh v cizí měně (zobrazení + platba v EUR) =====
+var FV_SYM={EUR:'€',USD:'$',GBP:'£',PLN:'zł',HUF:'Ft',CHF:'CHF'};
+function fvCurSym(c){return c==='CZK'?'Kč':(FV_SYM[c]||c);}
+function fvFxCurs(){
+  if((st.baseCurrency||'CZK')!=='CZK')return [];
+  var o={},a=[];
+  (st.expenses||[]).forEach(function(e){var c=e&&e.currency;if(c&&c!=='CZK'&&!o[c]){o[c]=1;a.push(c);}});
+  a.sort(function(x,y){return (x==='EUR'?0:1)-(y==='EUR'?0:1);});
+  return a;
+}
+function fvPayCurKey(){return 'ferovka_paycur_'+(st.cloudCode||getActiveId()||'local');}
+function fvPayCur(){
+  var cs=fvFxCurs();if(!cs.length)return '';
+  var v='';try{v=localStorage.getItem(fvPayCurKey())||'';}catch(e){}
+  return cs.indexOf(v)>=0?v:'';
+}
+var fvFx={};
+function fvFxBest(cur){
+  var best=null;
+  try{var c=JSON.parse(localStorage.getItem('ferovka_ratecache')||'{}');Object.keys(c).forEach(function(k){if(k.indexOf(cur+'_')===0&&c[k]&&c[k].rate>0&&(!best||String(c[k].date)>String(best.date)))best=c[k];});}catch(e){}
+  return best;
+}
+function fvFxLoad(cur,force){
+  var x=fvFx[cur];
+  if(!x){
+    var b=fvFxBest(cur),tr=st.rates&&st.rates[cur];
+    x=fvFx[cur]=b?{rate:b.rate,date:b.date,src:'cache'}:(tr>0?{rate:tr,date:'',src:'trip'}:{rate:0,date:'',src:'none'});
+  }
+  if(x.loading)return;
+  if(!force&&x.ts&&Date.now()-x.ts<(x.src==='ecb'?6*3600e3:5*60e3))return;
+  x.loading=true;x.ts=Date.now();
+  fvFetchRate(cur,today()).then(function(o){
+    fvRateCacheSet(cur+'_'+o.date,o);
+    var old=fvFx[cur]||{};
+    fvFx[cur]={rate:o.rate,date:o.date,src:'ecb',ts:Date.now()};
+    if(old.rate!==o.rate||old.src!=='ecb')fvFxChanged(cur);
+  }).catch(function(){
+    var y=fvFx[cur];if(y){y.loading=false;y.ts=Date.now();}
+    fvFxChanged(cur);
+  });
+}
+function fvFxChanged(cur){
+  if(fvPF&&fvPF.cur===cur&&!fvPF.manual){var f=fvFx[cur];if(f&&f.rate>0){fvPF.rate=f.rate;var el=document.getElementById('pf-rate');if(el)el.value=fvRateTxt(f.rate);fvPayFxUpd();}}
+  if(fvPayCur()===cur){try{render();}catch(e){}}
+}
+// aktivní cizí měna (jen když známe kurz)
+function fvFxActive(){
+  var c=fvPayCur();if(!c)return '';
+  fvFxLoad(c);
+  var f=fvFx[c];return f&&f.rate>0?c:'';
+}
+function fvRateTxt(r){return String(Math.round(r*1000)/1000).replace('.',',');}
+function fvFxNum(v){return (Math.round(Math.abs(v)*100)/100).toLocaleString('cs-CZ',{minimumFractionDigits:2,maximumFractionDigits:2});}
+function fvFxFmt(czk,cur){var f=fvFx[cur];return fvFxNum(czk/f.rate)+' '+fvCurSym(cur);}
+// částka v právě zvolené měně (jinak v Kč)
+function fvAmt(v){var c=fvFxActive();return c?fvFxFmt(v,c):fmtBase(v);}
+function fvFxNote(cur){
+  var f=fvFx[cur]||{},r=fvRateTxt(f.rate||0)+' Kč';
+  if(f.src==='ecb')return 'kurz ECB '+r+' k '+fvDM(f.date);
+  if(f.src==='cache')return 'bez připojení · poslední kurz ECB '+r+' k '+fvDM(f.date);
+  if(f.src==='trip')return 'kurz akce '+r+' (ECB se nenačetl)';
+  return 'kurz se nenačetl';
+}
+function fvSetPayCur(c){
+  try{if(c&&c!=='CZK')localStorage.setItem(fvPayCurKey(),c);else localStorage.removeItem(fvPayCurKey());}catch(e){}
+  if(c&&c!=='CZK')fvFxLoad(c);
+  render();
+}
+function fvCurSeg(light){
+  var cs=fvFxCurs();if(!cs.length)return '';
+  var on=fvPayCur()||'CZK';
+  return '<div class="fv-cseg'+(light?' fv-cseg-l':'')+'" role="group" aria-label="Zobrazit částky v měně">'
+    +['CZK'].concat(cs).map(function(c){return '<button type="button" aria-pressed="'+(c===on)+'" aria-label="v '+c+'" onclick="event.stopPropagation();fvSetPayCur(\''+c+'\')">'+fvCurSym(c)+'</button>';}).join('')
+    +'</div>';
+}
+function fvPayBtn(from,to,amount){
+  return fvFxActive()?"fvPayFx('"+from+"','"+to+"',"+amount+")":"fvMarkPaid('"+from+"','"+to+"',"+amount+")";
+}
+function fvPayTxt(p){
+  return p&&p.cur&&p.orig>0?fvFxNum(p.orig)+' '+fvCurSym(p.cur)+' ('+fmtBase(p.amount)+')':fmtBase(p.amount);
+}
+
+// ---- Zaplaceno v cizí měně ----
+var fvPF=null;
+function fvPayFx(from,to,amount){
+  var cur=fvFxActive()||fvFxCurs()[0];if(!cur)return fvMarkPaid(from,to,amount);
+  fvFxLoad(cur);
+  var f=fvFx[cur]||{},sym=fvCurSym(cur);
+  fvPF={from:from,to:to,amount:amount,cur:cur,rate:f.rate||0,manual:false,waiveSet:false,lastSign:0};
+  var owe=f.rate>0?Math.round(amount/f.rate*100)/100:0,up=Math.ceil(owe-0.004);
+  var q=function(v,l){return '<button type="button" class="fv-pf-q" onclick="fvPayFxSet('+v+')">'+l+'</button>';};
+  var html='<div class="fv-pf">'
+    +'<div class="fv-pf-who">'+fvEsc(fn(from))+' → '+fvEsc(fn(to))+'</div>'
+    +'<div class="fv-sub" style="font-size:14px">dluh '+fmtBase(amount)+(owe?' ≈ '+fvFxNum(owe)+' '+sym:'')+'</div>'
+    +'<label class="fv-pf-l" for="pf-amt">Kolik zaplatili v '+fvEsc(cur)+'</label>'
+    +'<div class="fv-pf-in"><input id="pf-amt" type="text" inputmode="decimal" autocomplete="off" value="'+(owe?fvFxNum(owe).replace(/\s/g,''):'')+'" oninput="this.value=this.value.replace(/[^0-9,.]/g,\'\');fvPayFxUpd()"><span>'+sym+'</span></div>'
+    +(owe?'<div class="fv-pf-qs">'+q(owe,'přesně '+fvFxNum(owe)+' '+sym)+(up>owe+0.004?q(up,'zaokrouhleno '+up+' '+sym):'')+'</div>':'')
+    +'<label class="fv-pf-l" for="pf-rate">Kurz · Kč za 1 '+sym+'</label>'
+    +'<div class="fv-pf-in"><input id="pf-rate" type="text" inputmode="decimal" autocomplete="off" value="'+(f.rate?fvRateTxt(f.rate):'')+'" oninput="this.value=this.value.replace(/[^0-9,.]/g,\'\');fvPF.manual=true;fvPayFxUpd()"><span>Kč</span></div>'
+    +'<div class="fv-sub" id="pf-src">'+(f.rate?fvFxNote(cur)+' · můžeš přepsat, třeba na kurz směnárny':'načítám kurz…')+'</div>'
+    +'<div class="fv-pf-res" id="pf-res"></div>'
+    +'<label class="fv-opt fv-pf-w" id="pf-w" style="display:none"><input type="checkbox" id="pf-waive" onchange="fvPF.waiveSet=true;fvPayFxUpd()"><span id="pf-wt"></span></label>'
+    +'</div>';
+  openModal('Zaplaceno v '+sym,html,[{label:'Zrušit',fn:function(){fvPF=null;closeModal();}},{label:'Uložit platbu',primary:true,fn:fvPayFxSave}]);
+  fvPayFxUpd();
+}
+function fvPayFxSet(v){var el=document.getElementById('pf-amt');if(el){el.value=fvFxNum(v).replace(/\s/g,'');fvPayFxUpd();}}
+function fvPayFxVals(){
+  var a=parseAmount((document.getElementById('pf-amt')||{}).value),r=parseAmount((document.getElementById('pf-rate')||{}).value);
+  if(fvPF)fvPF.rate=r>0?r:0;
+  var czk=(a>0&&r>0)?Math.round(a*r):NaN;
+  return {a:a,r:r,czk:czk,diff:isNaN(czk)?0:czk-fvPF.amount};
+}
+function fvPayFxUpd(){
+  if(!fvPF)return;
+  var v=fvPayFxVals(),res=document.getElementById('pf-res'),w=document.getElementById('pf-w'),cb=document.getElementById('pf-waive'),wt=document.getElementById('pf-wt');
+  if(!res)return;
+  if(isNaN(v.czk)){res.className='fv-pf-res';res.textContent='Zadej částku a kurz';if(w)w.style.display='none';return;}
+  var d=v.diff,sign=d>=0.5?1:d<=-0.5?-1:0;
+  if(sign!==fvPF.lastSign){fvPF.lastSign=sign;if(!fvPF.waiveSet&&cb)cb.checked=sign>0&&d<=Math.max(v.r,1);}
+  if(!fvPF.waiveSet&&cb&&cb.checked&&Math.abs(d)>Math.max(fvPF.amount*0.05,v.r*5))cb.checked=false;
+  var waive=sign!==0&&cb&&cb.checked;
+  var t='= '+fmtBase(v.czk);
+  if(sign===0)t+=' · přesně celý dluh ✓';
+  else if(waive)t+=' · '+fn(fvPF.from)+' a '+fn(fvPF.to)+' budou vyrovnaní ✓';
+  else if(sign<0)t+=' · zbude doplatit '+fmtBase(-d);
+  else t+=' · přeplatek '+fmtBase(d)+' – '+fn(fvPF.to)+' ho pak vrátí';
+  res.className='fv-pf-res'+(sign===0||waive?' ok':'');
+  res.textContent=t;
+  var small=Math.abs(d)<=Math.max(fvPF.amount*0.05,v.r*5);
+  if(!small&&cb&&cb.checked&&!fvPF.waiveSet)cb.checked=false;
+  if(w){w.style.display=sign===0||(!small&&!(cb&&cb.checked))?'none':'';if(wt)wt.textContent=sign<0?'Zbytek '+fmtBase(-d)+' odpustit – brát jako vyrovnané':'Přeplatek '+fmtBase(d)+' neřešit – brát jako vyrovnané';}
+}
+function fvPayFxSave(){
+  if(!fvPF)return closeModal();
+  var v=fvPayFxVals();
+  if(!(v.a>0)){showToast('Zadej, kolik zaplatili');return;}
+  if(!(v.r>0)){showToast('Zadej kurz');return;}
+  var cb=document.getElementById('pf-waive'),sign=v.diff>=0.5?1:v.diff<=-0.5?-1:0,waive=sign!==0&&cb&&cb.checked;
+  var P=fvPF,amt=(sign===0||waive)?P.amount:v.czk;
+  var pay={id:'p'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),from:P.from,to:P.to,amount:amt,date:today(),cur:P.cur,orig:Math.round(v.a*100)/100,rate:Math.round(v.r*1000)/1000};
+  if(waive)pay.waived=v.czk-P.amount;
+  (st.payments=st.payments||[]).push(pay);
+  fvLog('paid',fn(P.from)+' → '+fn(P.to)+' '+fvPayTxt(pay));
+  fvPF=null;closeModal();save();render();
+  fvUndoBar('Zaplaceno: '+fn(P.from)+' → '+fn(P.to)+' '+fvFxNum(pay.orig)+' '+fvCurSym(pay.cur),"undoPayment('"+pay.id+"');document.getElementById('fv-undo').classList.remove('on');render();");
+}
+window.addEventListener('online',function(){try{var c=fvPayCur();if(c)fvFxLoad(c,true);}catch(e){}});
+// ===== /Férovka v25 =====
 
 
 
@@ -6176,7 +6471,7 @@ function renderVydaje(){
   if(f.sortBy==='amount'){filtered.sort(function(a,b){return toBase(b.amount,b.currency,b.rate)-toBase(a.amount,a.currency,a.rate);});}
   else if(f.sortBy==='payer'){filtered.sort(function(a,b){return fn(a.payer).localeCompare(fn(b.payer),'cs');});}
   else{filtered.sort(function(a,b){return b.date.localeCompare(a.date);});}
-  var _fvAllF=filtered.slice();if(fvDayF&&f.sortBy!=='amount')filtered=filtered.filter(function(e){return e.date===fvDayF;});
+  var _fvAllF=filtered.slice();if(fvDayF&&!_fvAllF.some(function(e){return e.date===fvDayF;}))fvDayF='';if(fvDayF&&f.sortBy!=='amount')filtered=filtered.filter(function(e){return e.date===fvDayF;});
 
   var totalAll=st.expenses.reduce(function(s,e){return s+toBase(e.amount,e.currency,e.rate);},0);
   var avgExp=st.expenses.length>0?Math.round(totalAll/st.expenses.length):0;
@@ -6272,7 +6567,7 @@ function renderVydaje(){
 function updateVFilter(key,val){
   if(!st.filter)st.filter={q:'',payer:'',sortBy:'date'};
   st.filter[key]=val;
-  save();
+  fvkPersistLocalOnly();
   updateFilteredList();
 }
 
@@ -6295,7 +6590,7 @@ function updateFilteredList(){
   if(f.sortBy==='amount'){filtered.sort(function(a,b){return toBase(b.amount,b.currency,b.rate)-toBase(a.amount,a.currency,a.rate);});}
   else if(f.sortBy==='payer'){filtered.sort(function(a,b){return fn(a.payer).localeCompare(fn(b.payer),'cs');});}
   else{filtered.sort(function(a,b){return b.date.localeCompare(a.date);});}
-  var _fvAllF=filtered.slice();if(fvDayF&&f.sortBy!=='amount')filtered=filtered.filter(function(e){return e.date===fvDayF;});
+  var _fvAllF=filtered.slice();if(fvDayF&&!_fvAllF.some(function(e){return e.date===fvDayF;}))fvDayF='';if(fvDayF&&f.sortBy!=='amount')filtered=filtered.filter(function(e){return e.date===fvDayF;});
 
   var totalFiltered=filtered.reduce(function(s,e){return s+toBase(e.amount,e.currency,e.rate);},0);
   var hasFilter=!!(f.q||f.payer);
@@ -6343,6 +6638,8 @@ function updateFilteredList(){
     });
   }
   wrap.innerHTML=expHTML;
+  var _sc=document.querySelector('.fv-strip-card'),_ns=f.sortBy!=='amount'?fvDayStrip(_fvAllF):'';
+  if(_sc){if(_ns)_sc.outerHTML=_ns;else _sc.remove();}else if(_ns)wrap.insertAdjacentHTML('beforebegin',_ns);
 }
 
 function buildExpRowHTML(e,eidx,catC){
@@ -6426,7 +6723,7 @@ function openEditExpense(id){if(fvClosedGuard())return;
   document.getElementById('overlay').classList.remove('hidden');
 }
 
-function delExp(id){if(fvClosedGuard())return;var _e=st.expenses.find(function(x){return x.id===id;});if(_e){fvLastDeleted=JSON.parse(JSON.stringify(_e));fvLog('del',_e.desc+' ('+fvAmtTxt(_e.amount,_e.currency)+')');}(st._deleted=st._deleted||[]).push(id);st.expenses=st.expenses.filter(e=>e.id!==id);save();render();if(_e)fvUndoBar('Smazáno: '+_e.desc);else showToast('Výdaj smazán');}
+function delExp(id){if(fvClosedGuard())return;var _e=st.expenses.find(function(x){return x.id===id;});if(_e){fvLastDeleted=JSON.parse(JSON.stringify(_e));fvLastDeleted._fvTrip=getActiveId();fvLog('del',_e.desc+' ('+fvAmtTxt(_e.amount,_e.currency)+')');}(st._deleted=st._deleted||[]).push(id);st.expenses=st.expenses.filter(e=>e.id!==id);save();render();if(_e)fvUndoBar('Smazáno: '+_e.desc);else showToast('Výdaj smazán');}
 
 // -- RODINY -----------------------------------------------------------
 function renderSkupiny(){
@@ -6790,19 +7087,17 @@ let fForm={};
 
 function defaultParticipants(){
   // Use last-used participants if available, otherwise all families full
-  if(st.lastParticipants){
-    var p={};
-    st.families.forEach(function(f){
-      // Clamp to current member count in case family was edited
-      p[f.id]=Math.min(st.lastParticipants[f.id]||f.members, f.members);
-    });
-    return p;
-  }
+  // Vždy celé skupiny – zúžení z minulého výdaje se nepřenáší (snadno se přehlédne)
   var p={};st.families.forEach(function(f){p[f.id]=f.members;});return p;
 }
 
+function fvDefaultDate(){
+  var t=today(),ds=st.expenses.map(function(e){return e.date||'';}).filter(Boolean).sort(),last=ds[ds.length-1];
+  if(last&&last<t){var gap=(new Date(t+'T12:00:00')-new Date(last+'T12:00:00'))/864e5;if(gap>3)return last;}
+  return t;
+}
 function openAddExpense(){if(fvClosedGuard())return;
-  fForm={editId:null,date:today(),desc:'',amount:'',currency:'CZK',payer:(st.families[0]&&st.families[0].id)||'',
+  fForm={editId:null,date:fvDefaultDate(),desc:'',amount:'',currency:'CZK',payer:(st.families[0]&&st.families[0].id)||'',
     participants:defaultParticipants(),note:'',_catOverride:null,_receipt:null,
     splitMode:'equal',customSplit:defaultCustomSplit()};
   document.getElementById('mtitle').textContent='Nový výdaj';
@@ -7522,7 +7817,7 @@ function updatePartSummary(){
   const total=active.reduce((s,[,n])=>s+n,0);
   const czk=toCzk(parseAmount(f.amount)||0,f.currency,null,f.rate);
   const el=document.getElementById('part-summary');
-  if(el)el.innerHTML=`Celkem: <strong>${pl(total,'osoba','osoby','osob')}</strong> ze ${active.length} ${plw(active.length,'skupiny','skupin','skupin')}${f.amount&&total>0?` · <strong>${fmt(czk/total)} Kč/os</strong>`:''}`;
+  if(el)el.innerHTML=`Celkem: <strong>${pl(total,'osoba','osoby','osob')}</strong> · ${pl(active.length,'skupina','skupiny','skupin')}${f.amount&&total>0?` · <strong>${fmt(czk/total)} Kč/os</strong>`:''}`;
 }
 
 function toggleFam(id){
@@ -7685,10 +7980,10 @@ function openAddFamily(){if(fvClosedGuard())return;
 function openEditFamily(idx){if(fvClosedGuard())return;
   const f=st.families[idx];
   famForm={name:f.name,members:f.members,account:f.account||'',editIdx:idx};
-  document.getElementById('mtitle').textContent='Smazat rodinu'.replace('Smazat ','').replace('Delete ','');
+  document.getElementById('mtitle').textContent='Upravit skupinu';
   renderFamForm();
   document.getElementById('mfoot').innerHTML=`
-    <button class="btn btn-danger btn-sm" onclick="deleteFamily(${idx})" style="margin-right:auto">${'Smazat rodinu'}</button>
+    <button class="btn btn-danger btn-sm" onclick="deleteFamily(${idx})" style="margin-right:auto">Smazat skupinu</button>
     <button class="btn btn-outline" onclick="closeModal()">${'Zrušit'}</button>
     <button class="btn btn-primary" onclick="submitFamily()">${'Uložit'}</button>`;
   document.getElementById('overlay').classList.remove('hidden');
@@ -7744,7 +8039,7 @@ function deleteFamily(idx){if(fvClosedGuard())return;
   fvLog('famdel',st.families[idx].name);
   st.families.splice(idx,1);
   (st._deleted=st._deleted||[]).push('fam:'+id);
-  st.expenses=st.expenses.map(e=>{const p={...e.participants};delete p[id];return{...e,participants:p};});
+  st.expenses=st.expenses.map(e=>{if(!e.participants||!(id in e.participants))return e;const p={...e.participants};delete p[id];return{...e,participants:p,_ts:Date.now()};});
   save();closeModal();render();showToast('Skupina smazána');
 }
 
@@ -7908,7 +8203,7 @@ function exportPDF(){
     +st.families.map(function(f){
       var v=bal[f.id]||0;
       var paid=Math.round(st.expenses.filter(function(e){return e.payer===f.id;}).reduce(function(s,e){return s+toBase(e.amount,e.currency,e.rate);},0));
-      var share=Math.round(paid-v);
+      var share=Math.round(paid-(fvStats().raw[f.id]||0));
       var isPos=v>0.5,isNeg=v<-0.5;
       var color=isPos?'#16a34a':isNeg?'#dc2626':'#6b7280';
       var result=isPos?'✓ dostane zpět':isNeg?'↑ pošle':'✓ vyrovnáno';
@@ -8207,9 +8502,8 @@ function exportExcel(){
   // Vzorce pro CZK (F) a Kč/os (I) pro každý výdaj
   for(let i=0;i<n;i++){
     const r=i+2;
-    wsE[`F${r}`]={t:'n',
-      f:`IF(D${r}="CZK",E${r},IF(D${r}="EUR",E${r}*Parametry!$B$2,IF(D${r}="USD",E${r}*Parametry!$B$3,E${r})))`,
-      z:'#,##0'};
+    const _e=sorted[i],_k=toBase(1,_e.currency,_e.rate);
+    wsE[`F${r}`]={t:'n',f:`E${r}*${_k}`,v:toBase(_e.amount,_e.currency,_e.rate),z:'#,##0'};
     wsE[`I${r}`]={t:'n',f:`IF(H${r}>0,ROUND(F${r}/H${r},0),0)`,z:'#,##0'};
   }
   // Součtový vzorec
@@ -8226,10 +8520,7 @@ function exportExcel(){
   const balData=[balHdr];
   st.families.forEach(f=>{
     const v=bal[f.id]||0;
-    const owed=st.expenses.reduce((s,e)=>{
-      const cnt=(e.participants||{})[f.id]||0;if(!cnt)return s;
-      const tot=totalP(e);return tot>0?s+(toBase(e.amount,e.currency,e.rate)/tot)*cnt:s;
-    },0);
+    const _S=fvStats(),owed=_S.paid[f.id]-_S.raw[f.id];
     const stav=v>0.5?'Dostane zpět':v<-0.5?'Dluží':'Vyrovnáno';
     balData.push([f.name,f.members,null,Math.round(owed),null,stav]);
   });
@@ -8692,7 +8983,7 @@ function loadTrip(id){
   const trip=trips.find(t=>t.id===id);
   if(!trip)return;
   setActiveId(id);
-  st=trip.data;
+  st=trip.data;fvDayF='';fvView=null;
   if(typeof fvkOnActiveTripChanged==='function') fvkOnActiveTripChanged();
   setTab('dashboard');
   showToast('Přepnuto: '+( trip.name||'Bez názvu'));
@@ -8824,7 +9115,7 @@ function saveTripName(){
     document.getElementById('pwa-manifest').href=url;
     if('serviceWorker' in navigator){
     if('serviceWorker' in navigator){
-      var cacheVer='ferovka-'+('20261220v23');
+      var cacheVer='ferovka-'+('20261221v25');
       var sw='const CACHE="'+cacheVer+'";'
         +'self.addEventListener("install",function(e){self.skipWaiting();e.waitUntil(caches.open(CACHE));});'
         +'self.addEventListener("activate",function(e){e.waitUntil(caches.keys().then(function(keys){return Promise.all(keys.filter(function(k){return k!==CACHE;}).map(function(k){return caches.delete(k);}));}));self.clients.claim();});'
@@ -8961,7 +9252,7 @@ document.addEventListener('change', function(e){
   if(t.id === 'stp-eur' || t.id === 'stp-usd'){
     var cur=t.id==='stp-eur'?'EUR':'USD', r=parseAmount(t.value);
     if(r>0 && r===st.rates[cur]){ /* beze změny */ }
-    else if(r>0){ ensureExpRates(); st.rates[cur]=r; askRecalcOldRates([cur]); fvLog('rate',cur+' '+String(r).replace('.',',')+' Kč'); save(); destroyCharts(); render(); }
+    else if(r>0){ ensureExpRates(); st.rates[cur]=r; st._ratesTs=Date.now(); askRecalcOldRates([cur]); fvLog('rate',cur+' '+String(r).replace('.',',')+' Kč'); save(); destroyCharts(); render(); }
     else { t.value=st.rates[cur]; showToast('Neplatný kurz – ponechán '+st.rates[cur]); }
   }
 });
